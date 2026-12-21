@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sachaus Weihnachtsreise</title>
+<style>
+  body { margin:0; background:#1d2b3a; color:#fff; font-family:sans-serif; text-align:center; }
+  canvas { width:100%; max-width:800px; background:#9fc0e8; touch-action:none; display:block; margin:12px auto; }
+</style>
+</head>
+<body>
+<h1>Sachaus Weihnachtsreise</h1>
+<canvas id="spiel" width="800" height="400"></canvas>
+<p>Springen: Leertaste (oder auf das Spielfeld tippen)</p>
+
+<script>
+const canvas = document.getElementById("spiel");
+const ctx = canvas.getContext("2d");
+
+// ----- Einstellungen (hier kannst du ändern) -----
+const BODEN = 330;
+const START_TEMPO = 5;    // Geschwindigkeit am Anfang
+const ZUWACHS = 0.08;     // wird pro Sekunde gleichmässig schneller
+const MAX_TEMPO = 16;     // damit es spielbar bleibt
+const SPRUNG = 13;        // Sprungkraft
+const SCHWERKRAFT = 0.7;
+const START_X = 480;      // Position des ersten Jungen
+const ABSTAND = 70;       // Abstand zwischen den Figuren
+
+// ab = Sekunde, ab der die Figur mitläuft
+const FIGUREN = [
+  { name:"Junge",          ab:0,  groesse:1.0,  shirt:"#e63946", haare:"#5a3310" },
+  { name:"Zweiter Junge",  ab:20, groesse:1.0,  shirt:"#2a9d8f", haare:"#f4c430" },
+  { name:"Oma",            ab:30, groesse:1.1,  shirt:"#9b5de5", haare:"#dddddd", rock:true, dutt:true, stock:true },
+  { name:"Opa",            ab:40, groesse:1.15, shirt:"#6c757d", haare:"#dddddd", bart:true, stock:true },
+  { name:"Frau",           ab:50, groesse:1.3,  shirt:"#ff70a6", haare:"#222222", rock:true },
+  { name:"Mann",           ab:60, groesse:1.35, shirt:"#1d4ed8", haare:"#3b2414" }
+];
+
+let zustand = "start";    // start, laeuft, ende
+let weg = 0, tempo = START_TEMPO;
+let frame, hoehe, v, verlauf, hindernisse, naechstes, mitlaeufer, endeZeit = 0;
+
+// ----- Score und Speichern -----
+function meter() { return Math.floor(weg / 50); }
+
+let rekord = 0;
+try { rekord = Number(localStorage.getItem("weihnachtsreise-rekord")) || 0; } catch (e) {}
+
+function speichern() {
+  if (meter() > rekord) {
+    rekord = meter();
+    try { localStorage.setItem("weihnachtsreise-rekord", rekord); } catch (e) {}
+  }
+}
+
+function neuStarten() {
+  frame = 0; hoehe = 0; v = 0;
+  weg = 0; tempo = START_TEMPO;
+  verlauf = [];
+  hindernisse = [];
+  naechstes = 60;
+  mitlaeufer = [];
+  zustand = "laeuft";
+}
+
+function springen() {
+  if (zustand === "laeuft") {
+    if (hoehe === 0) v = SPRUNG;
+  } else if (Date.now() - endeZeit > 600) {
+    neuStarten();
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) springen(); }
+});
+canvas.addEventListener("pointerdown", e => { e.preventDefault(); springen(); });
+
+function update() {
+  frame++;
+  tempo = Math.min(START_TEMPO + ZUWACHS * frame / 60, MAX_TEMPO);
+  weg += tempo;
+
+  // Sprung des ersten Jungen
+  hoehe += v;
+  if (hoehe > 0) v -= SCHWERKRAFT;
+  if (hoehe <= 0) { hoehe = 0; v = 0; }
+  verlauf.push({ weg:weg, hoehe:hoehe });
+
+  // neue Mitläufer
+  const sekunden = frame / 60;
+  FIGUREN.forEach((f, i) => {
+    if (i > 0 && sekunden >= f.ab && !mitlaeufer[i]) {
+      mitlaeufer[i] = { x:-50 };
+    }
+  });
+  mitlaeufer.forEach((m, i) => {
+    if (m) m.x = Math.min(m.x + 3, START_X - i * ABSTAND);
+  });
+
+  // Hindernisse
+  if (--naechstes <= 0) {
+    hindernisse.push({ x:850, tier:Math.random() < 0.25 ? schneehaufen : TIERE[Math.floor(Math.random() * TIERE.length)] });
+    naechstes = 65 + Math.floor(Math.random() * 45);
+  }
+  hindernisse.forEach(h => h.x -= tempo);
+  hindernisse = hindernisse.filter(h => h.x > -60);
+
+  // Zusammenstoss (nur der erste Junge zählt)
+  if (hindernisse.some(h => Math.abs(h.x - START_X) < 28 && hoehe < 32)) {
+    zustand = "ende";
+    endeZeit = Date.now();
+    speichern();
+  }
+}
+
+// Mitläufer springen genau dort, wo auch der erste Junge gesprungen ist
+function hoeheBei(x) {
+  const ziel = weg - (START_X - x);
+  for (let i = verlauf.length - 1; i >= 0; i--) {
+    if (verlauf[i].weg <= ziel) return verlauf[i].hoehe;
+  }
+  return 0;
+}
+
+// ---------- Zeichen-Helfer ----------
+const UMRISS = "#2b2118";
+
+function ei(x, y, rx, ry, farbe, winkel = 0, rand = true) {
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, winkel, 0, Math.PI * 2);
+  ctx.fillStyle = farbe; ctx.fill();
+  if (rand) { ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke(); }
+}
+
+// Form aus Punkten
+function form(punkte, farbe) {
+  ctx.beginPath();
+  punkte.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  ctx.closePath();
+  ctx.fillStyle = farbe; ctx.fill();
+  ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+}
+
+// Arm oder Bein mit Umriss und Gelenk
+function glied(x1, y1, x2, y2, x3, y3, dicke, farbe) {
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  [[dicke + 2.4, UMRISS], [dicke, farbe]].forEach(([w, c]) => {
+    ctx.lineWidth = w; ctx.strokeStyle = c;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(x2, y2, x3, y3); ctx.stroke();
+  });
+}
+
+function bogen(x, y, r, von, bis, farbe = UMRISS, breite = 1.2) {
+  ctx.strokeStyle = farbe; ctx.lineWidth = breite;
+  ctx.beginPath(); ctx.arc(x, y, r, von, bis); ctx.stroke();
+}
+
+// ---------- Menschen (Blick nach rechts) ----------
+function figur(f, x, h) {
+  ctx.save();
+  ctx.translate(x, BODEN - h);
+  if (h === 0) ei(0, 2, 18, 4, "rgba(0,0,0,0.18)", 0, false);
+  ctx.scale(f.groesse, f.groesse);
+
+  const s = h > 0 ? 0.9 : Math.sin(frame / 5);
+  const haut = "#f6c7a1";
+
+  // hinterer Arm und hinteres Bein
+  glied(-2, -43, -10, -35, -11 - s * 6, -27, 5, f.shirt);
+  ei(-11 - s * 6, -26, 3, 3, haut);
+  bein(-s, f);
+
+  // vorderes Bein
+  bein(s, f);
+
+  // Oberkörper
+  if (f.rock) {
+    form([[-8,-47],[8,-47],[7,-34],[14,-15],[-14,-15],[-7,-34]], f.shirt);
+    ei(0, -33, 7.5, 1.8, "rgba(0,0,0,0.3)", 0, false);
+  } else {
+    form([[-9,-47],[9,-47],[8,-24],[-8,-24]], f.shirt);
+    ctx.fillStyle = "#3b2a1a"; ctx.fillRect(-8, -26, 16, 3);
+    ctx.fillStyle = "#f4d35e"; ctx.fillRect(1, -26, 4, 3);
+  }
+  form([[-5,-47],[0,-41],[5,-47]], "#ffffff");               // Kragen
+  ei(1, -37, 1, 1, "#ffffff"); ei(1, -31, 1, 1, "#ffffff");  // Knöpfe
+
+  // Hals und Haare hinten
+  ctx.fillStyle = haut; ctx.fillRect(-3, -51, 6, 5);
+  if (f.lang) form([[-10,-68],[-15,-52],[-17,-40],[-8,-43],[-2,-55]], f.haare);
+
+  // Kopf
+  ei(1, -61, 12, 12.5, haut);
+  ei(-6, -60, 2.8, 3.8, haut);                                // Ohr
+  bogen(-6, -60, 1.4, 1.6, 4.7);
+
+  // Augen, Brauen, Nase, Mund, Wange
+  [3, 9].forEach(ax => {
+    ei(ax, -62, 2.4, 3, "#ffffff");
+    ei(ax + 0.8, -61.5, 1.3, 1.7, "#3a5a78", 0, false);
+    ei(ax + 1.1, -61.7, 0.7, 0.9, "#000000", 0, false);
+    ei(ax + 1.4, -62.4, 0.45, 0.45, "#ffffff", 0, false);
+    bogen(ax, -64.5, 3, 4.0, 5.4, f.haare === "#dddddd" ? "#999999" : f.haare, 1.6);
+  });
+  ei(12.5, -58, 2.4, 2, haut);
+  bogen(6, -57, 4, 0.4, 2.3, "#9c3b2e", 1.4);
+  ei(1, -56, 2.6, 1.7, "rgba(230,90,90,0.35)", 0, false);
+
+  // Haare oben
+  ctx.beginPath();
+  ctx.moveTo(-11, -58);
+  ctx.bezierCurveTo(-18, -78, 8, -82, 13, -68);
+  ctx.quadraticCurveTo(6, -71, 2, -68);
+  ctx.quadraticCurveTo(-5, -68, -6, -64);
+  ctx.quadraticCurveTo(-9, -63, -11, -58);
+  ctx.fillStyle = f.haare; ctx.fill();
+  ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+  bogen(-1, -66, 7, 3.6, 4.8, "rgba(255,255,255,0.45)", 1.5);
+
+  if (f.dutt) { ei(-11, -73, 6, 5.5, f.haare); bogen(-11, -73, 3, 0, 4, "#999999"); }
+  if (f.dutt || f.stock) {                                     // Brille
+    bogen(3, -62, 3.6, 0, 6.3); bogen(10.5, -62, 3.6, 0, 6.3);
+    ctx.beginPath(); ctx.moveTo(-0.5, -62); ctx.lineTo(-6, -61); ctx.stroke();
+  }
+  if (f.bart) {
+    form([[-3,-55],[3,-49],[9,-48],[13,-54],[7,-53]], "#e8e8e8");
+    ei(8, -55, 4.5, 1.7, "#e8e8e8", 0.15);
+  }
+
+  // vorderer Arm mit Hand
+  const hx = f.stock ? 17 : 10 + s * 7, hy = f.stock ? -31 : -28;
+  glied(1, -43, 8, -33, hx, hy, 5, f.shirt);
+  if (f.stock) {
+    glied(hx, hy - 2, hx + 3, hy - 4, hx + 4, 0, 2.5, "#8b5a2b");
+  }
+  ei(hx, hy, 3.2, 3.2, haut);
+  ctx.restore();
+}
+
+function bein(s, f) {
+  const fx = s * 11, fy = -3 - Math.max(0, s) * 5;
+  const hose = f.rock ? "#f6c7a1" : "#2f4368";
+  glied(0, f.rock ? -18 : -25, fx * 0.3 + 4, -13, fx, fy, f.rock ? 4.5 : 6.5, hose);
+  ei(fx + 3, fy + 1, 6.5, 3.4, "#5b3a29");                    // Schuh
+  ei(fx + 3, fy + 3, 6, 1.2, "#eeeeee", 0, false);            // Sohle
+}
+
+// ---------- Eigene Tiere als Hindernisse ----------
+function auge(x, y, r) {
+  ei(x, y, r, r * 1.15, "#ffffff");
+  ei(x - r * 0.3, y, r * 0.5, r * 0.6, "#000000", 0, false);
+  ei(x - r * 0.45, y - r * 0.25, r * 0.17, r * 0.17, "#ffffff", 0, false);
+}
+
+const TIERE = [
+  function eichhoernchen() {            // mit Schal und Eichel
+    ctx.beginPath();
+    ctx.moveTo(8, -6);
+    ctx.bezierCurveTo(36, -4, 38, -34, 24, -46);
+    ctx.bezierCurveTo(14, -56, -2, -46, 8, -38);
+    ctx.bezierCurveTo(18, -37, 18, -24, 6, -18);
+    ctx.closePath();
+    ctx.fillStyle = "#c8642d"; ctx.fill(); ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+    bogen(20, -28, 10, -1.2, 0.8, "#eea766", 3);
+    ei(2, -14, 11, 13, "#b5541f");
+    ei(-1, -12, 6, 9, "#fbe3c4");
+    ei(7, -5, 8, 6, "#b5541f"); ei(2, 0, 8, 2.8, "#8a3d15");
+    form([[-6,-39],[-4,-50],[1,-38]], "#b5541f");
+    ei(-6, -30, 11, 9.5, "#c8642d");
+    ei(-12, -27, 6, 4.5, "#fbe3c4");
+    ei(-17, -29, 2, 1.7, "#222222");
+    auge(-9, -33, 3);
+    glied(-12, -21, -3, -18, 6, -22, 4, "#2e8b57");              // Schal
+    ei(-13, -13, 4.5, 5, "#c99a4b");                             // Eichel
+    ei(-13, -17, 5.5, 2.6, "#6b4423");
+    glied(-2, -18, -5, -10, -11, -12, 3, "#c8642d");
+  },
+  function giraffe() {                  // Giraffenbaby mit Ohrenschützern
+    [-6, 2, 12, 19].forEach(x => { glied(x, -18, x, -10, x, -2, 3.5, "#e9b44c"); ei(x, 0, 3, 2, "#5a3d28"); });
+    glied(20, -24, 27, -20, 26, -10, 2, "#e9b44c");
+    ei(7, -23, 17, 10, "#e9b44c");
+    form([[-9,-24],[-18,-50],[-10,-52],[1,-29]], "#e9b44c");
+    [[-10,-40],[-6,-32],[5,-26],[15,-22],[8,-18],[-13,-46]].forEach(([x,y]) => ei(x, y, 3, 2.6, "#9a5b23", 0.5, false));
+    ei(-18, -54, 10, 7, "#e9b44c", 0.25);
+    ei(-25, -52, 5, 4, "#f6dba5");
+    glied(-15, -60, -14, -63, -13, -66, 1.8, "#9a5b23");
+    bogen(-15, -55, 8, 3.5, 5.9, "#2a7de1", 2);
+    ei(-9, -55, 4, 4.5, "#2a7de1");
+    auge(-20, -56, 2.5);
+    glied(-15, -36, -8, -32, -5, -38, 4, "#d62839");            // Schal
+  },
+  function zebra() {                    // mit Weihnachtsmütze
+    [-8, 0, 12, 19].forEach(x => { glied(x, -18, x, -10, x, -2, 4, "#ffffff"); ei(x, 0, 3.2, 2.2, "#222222"); });
+    glied(21, -26, 29, -22, 27, -9, 2.5, "#222222");
+    ei(6, -22, 19, 11, "#ffffff");
+    form([[-12,-25],[-20,-39],[-9,-44],[0,-30]], "#ffffff");
+    [-3, 5, 13].forEach(x => form([[x,-32],[x+4,-32],[x+1,-13],[x-2,-14]], "#222222"));
+    form([[-16,-34],[-6,-37],[-5,-34],[-14,-31]], "#222222");
+    ei(-21, -40, 11, 8, "#ffffff", -0.3);
+    ei(-29, -37, 5.5, 4.5, "#555555");
+    ei(-15, -49, 2.5, 5, "#ffffff", 0.4);
+    auge(-22, -43, 2.5);
+    form([[-22,-47],[-8,-60],[-11,-45]], "#d62839");
+    ei(-7, -60, 3, 3, "#ffffff"); ei(-17, -46, 7, 2.2, "#ffffff", 0.15);
+  },
+  function pinguin() {                  // mit Bommelmütze und Schal
+    ei(-6, 0, 7, 2.8, "#f2a007"); ei(8, 0, 7, 2.8, "#f2a007");
+    ei(1, -20, 15, 21, "#27374d");
+    ei(-3, -17, 10, 16, "#ffffff");
+    ei(13, -19, 4, 11, "#1b2838", -0.35);
+    auge(-8, -30, 3); auge(1, -30, 3);
+    form([[-9,-26],[-19,-23],[-8,-21]], "#f2a007");
+    ctx.beginPath(); ctx.ellipse(0, -36, 12, 10, 0, Math.PI, 0); ctx.closePath();
+    ctx.fillStyle = "#2a9d8f"; ctx.fill(); ctx.strokeStyle = UMRISS; ctx.stroke();
+    ei(0, -36, 13, 2.5, "#f4d35e"); ei(0, -47, 4, 4, "#f4d35e");
+    glied(-11, -17, 0, -13, 12, -18, 4, "#d62839");
+    glied(8, -16, 12, -11, 11, -6, 3.5, "#d62839");
+  }
+];
+
+// ---------- Winterlandschaft ----------
+function verlaufFarbe(y1, y2, oben, unten) {
+  const g = ctx.createLinearGradient(0, y1, 0, y2);
+  g.addColorStop(0, oben); g.addColorStop(1, unten);
+  return g;
+}
+
+function flaeche(punkte, farbe) {
+  ctx.beginPath();
+  punkte.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  ctx.closePath();
+  ctx.fillStyle = farbe; ctx.fill();
+}
+
+// wiederholt ein Bild endlos; tiefe = wie schnell es vorbeizieht
+function ebene(breite, tiefe, malen) {
+  const versatz = -((weg * tiefe) % breite);
+  for (let x = versatz - breite; x < 800 + breite; x += breite) {
+    ctx.save(); ctx.translate(x, 0); malen(); ctx.restore();
+  }
+}
+
+function berge() {
+  [[0,150,190],[230,110,240],[520,140,210]].forEach(([x, spitze, b]) => {
+    flaeche([[x-b,330],[x,spitze],[x+b,330]], verlaufFarbe(spitze, 330, "#7f97b8", "#b7c9e0"));
+    const k = b * 0.28, y = spitze + (330 - spitze) * 0.28;
+    flaeche([[x,spitze],[x+k,y],[x+k*0.5,y-7],[x+k*0.1,y+6],[x-k*0.4,y-6],[x-k,y]], "#f4f8ff");
+  });
+}
+
+function haus(x, y, b, h, wand) {
+  ctx.fillStyle = wand; ctx.fillRect(x, y - h, b, h);
+  ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fillRect(x + b * 0.7, y - h, b * 0.3, h);
+  ctx.fillStyle = "#6b4a3a"; ctx.fillRect(x + b * 0.72, y - h - b * 0.45, 7, 18);   // Kamin
+  flaeche([[x-6,y-h+2],[x+b/2,y-h-b*0.5],[x+b+6,y-h+2]], "#7a3b32");
+  flaeche([[x-7,y-h],[x+b/2,y-h-b*0.55],[x+b+7,y-h],[x+b,y-h-2],[x+b/2,y-h-b*0.38],[x,y-h-2]], "#ffffff");
+  [0.14, 0.62].forEach(a => {                                                        // Fenster mit Licht
+    const fx = x + b * a, fy = y - h + 9;
+    ctx.fillStyle = "#ffd56b"; ctx.fillRect(fx, fy, 11, 11);
+    ctx.fillStyle = "#6b4a3a"; ctx.fillRect(fx + 5, fy, 1.5, 11); ctx.fillRect(fx, fy + 5, 11, 1.5);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(fx - 2, fy + 11, 15, 3);
+  });
+  ctx.fillStyle = "#4a2f22"; ctx.fillRect(x + b * 0.4, y - 17, 10, 17);
+}
+
+function kirche(x, y) {
+  ctx.fillStyle = "#e9dfcf"; ctx.fillRect(x, y - 80, 24, 80);
+  flaeche([[x-4,y-80],[x+12,y-128],[x+28,y-80]], "#44566e");
+  flaeche([[x+12,y-128],[x+20,y-104],[x+12,y-108],[x+4,y-104]], "#ffffff");
+  ei(x + 12, y - 64, 6, 6, "#fff6d0");
+  ctx.fillStyle = "#ffd56b"; ctx.fillRect(x + 8, y - 42, 8, 16);
+}
+
+function dorf() {
+  haus(60, 300, 46, 34, "#c98d62");
+  haus(118, 306, 38, 28, "#d9c3a0");
+  kirche(172, 304);
+  haus(205, 302, 52, 36, "#a86b55");
+  haus(520, 298, 42, 32, "#d9c3a0");
+  haus(576, 305, 50, 34, "#8f6f8c");
+}
+
+function tanne(x, y, h) {
+  ctx.fillStyle = "#5a3d28"; ctx.fillRect(x - h * 0.05, y - h * 0.14, h * 0.1, h * 0.14);
+  for (let i = 0; i < 4; i++) {
+    const unten = y - h * 0.1 - i * h * 0.2, b = h * (0.34 - i * 0.055), spitze = unten - h * 0.33;
+    flaeche([[x-b,unten],[x,spitze],[x+b,unten]], verlaufFarbe(spitze, unten, "#2f6b52", "#1d4a3b"));
+    flaeche([[x,spitze],[x+b*0.62,unten-h*0.125],[x+b*0.3,unten-h*0.11],[x+b*0.1,unten-h*0.15],
+             [x-b*0.2,unten-h*0.1],[x-b*0.62,unten-h*0.125]], "#f7fbff");
+    ei(x - b * 0.75, unten - 1.5, b * 0.2, 2.2, "#f7fbff", 0, false);
+    ei(x + b * 0.6, unten - 1.5, b * 0.22, 2.2, "#f7fbff", 0, false);
+  }
+}
+
+function waldHinten() {
+  [[20,70],[285,95],[318,65],[420,85],[455,110],[660,75],[700,100]].forEach(([x,h]) => tanne(x, 322, h));
+}
+
+function huegel() {
+  ctx.fillStyle = verlaufFarbe(280, 330, "#eef4fd", "#d3e0f2");
+  ctx.beginPath(); ctx.moveTo(0, 330); ctx.lineTo(0, 300);
+  ctx.bezierCurveTo(130, 270, 260, 322, 400, 300);
+  ctx.bezierCurveTo(540, 278, 670, 322, 800, 300);
+  ctx.lineTo(800, 330); ctx.fill();
+}
+
+function hintergrund() {
+  ctx.fillStyle = verlaufFarbe(0, 330, "#9fc0e8", "#e8eefa");
+  ctx.fillRect(0, 0, 800, 400);
+  ebene(760, 0.05, berge);
+  ebene(800, 0.2, huegel);
+  ebene(800, 0.2, dorf);
+  ebene(780, 0.45, waldHinten);
+
+  // Schneeboden
+  ctx.fillStyle = verlaufFarbe(BODEN, 400, "#ffffff", "#cfdcf0");
+  ctx.fillRect(0, BODEN, 800, 70);
+  ebene(400, 1, () => {
+    [[30,346,26],[150,372,40],[260,352,18],[340,388,30]].forEach(([x,y,b]) =>
+      ei(x, y, b, 3, "rgba(120,150,200,0.22)", 0, false));
+  });
+}
+
+function schneefall() {
+  const t = performance.now() / 1000;
+  for (let i = 0; i < 140; i++) {
+    const r = 1 + (i % 3) * 0.9;
+    const x = ((i * 137.5 + Math.sin(t + i) * 14 - weg * 0.1 * r) % 800 + 800) % 800;
+    const y = (i * 71.3 + t * (18 + r * 14)) % 400;
+    ei(x, y, r, r, "rgba(255,255,255,0.92)", 0, false);
+  }
+}
+
+// Schneehaufen als Hindernis
+function schneehaufen() {
+  ei(3, 3, 32, 5, "rgba(80,110,160,0.3)", 0, false);
+  ctx.beginPath();
+  ctx.moveTo(-28, 2);
+  ctx.bezierCurveTo(-32, -16, -18, -22, -11, -19);
+  ctx.bezierCurveTo(-10, -38, 13, -38, 13, -21);
+  ctx.bezierCurveTo(24, -25, 33, -12, 28, 2);
+  ctx.closePath();
+  ctx.fillStyle = verlaufFarbe(-34, 2, "#ffffff", "#a9c1e4"); ctx.fill();
+  ctx.strokeStyle = "#5f7aa6"; ctx.lineWidth = 1.5; ctx.stroke();
+  bogen(1, -20, 9, 3.6, 4.8, "#ffffff", 3);
+  [[-15,-8],[5,-12],[17,-6]].forEach(([x,y]) => ei(x, y, 2, 1.4, "#ffffff", 0, false));
+}
+
+function text(t, x, y, groesse) {
+  ctx.fillStyle = "#1d2b3a";
+  ctx.font = "bold " + groesse + "px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(t, x, y);
+}
+
+function anzeige() {
+  ctx.fillStyle = "#1d2b3a";
+  ctx.textBaseline = "alphabetic";
+  ctx.font = "bold 24px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("Sachaus Weihnachtsreise", 16, 34);
+  ctx.textAlign = "right";
+  ctx.fillText("Score: " + meter() + " m", 784, 34);
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("Rekord: " + rekord + " m", 784, 58);
+}
+
+function zeichnen() {
+  hintergrund();
+
+  if (zustand === "start") {
+    anzeige();
+    figur(FIGUREN[0], START_X, 0);
+    schneefall();
+    text("Drücke die Leertaste zum Starten", 400, 150, 28);
+    return;
+  }
+
+  hindernisse.forEach(h => {
+    ctx.save(); ctx.translate(h.x, BODEN); h.tier(); ctx.restore();
+  });
+
+  mitlaeufer.forEach((m, i) => { if (m) figur(FIGUREN[i], m.x, hoeheBei(m.x)); });
+  figur(FIGUREN[0], START_X, hoehe);
+  schneefall();
+
+  anzeige();
+
+  if (zustand === "ende") {
+    text("Autsch! Du hast " + meter() + " Meter geschafft.", 400, 130, 28);
+    text("Leertaste = nochmal", 400, 170, 22);
+  }
+}
+
+// läuft auf jedem Bildschirm gleich schnell (60 Schritte pro Sekunde)
+let zuletzt = performance.now(), rest = 0;
+function schleife(jetzt) {
+  rest += Math.min(jetzt - zuletzt, 100);
+  zuletzt = jetzt;
+  while (rest >= 1000 / 60) {
+    if (zustand === "laeuft") update();
+    rest -= 1000 / 60;
+  }
+  zeichnen();
+  requestAnimationFrame(schleife);
+}
+requestAnimationFrame(schleife);
+</script>
+</body>
+</html>
