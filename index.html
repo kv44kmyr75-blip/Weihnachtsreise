@@ -27,19 +27,22 @@ const PRO_PERSON = 0.8;   // zusätzliches Tempo für jede neue Person
 const SPRUNG = 13;        // Sprungkraft
 const SCHWERKRAFT = 0.7;
 const START_X = 480;      // Position des ersten Jungen
-const ABSTAND = 70;       // Abstand zwischen den Figuren
+const ABSTAND = 55;       // Abstand zwischen den Figuren
 
 // ab = Sekunde, ab der die Figur mitläuft
 const FIGUREN = [
-  { name:"Junge",          ab:0,  groesse:1.0,  shirt:"#e63946", haare:"#5a3310" },
-  { name:"Zweiter Junge",  ab:10, groesse:1.0,  shirt:"#2a9d8f", haare:"#f4c430" },
+  { name:"Junge",          ab:0,  groesse:0.88,  shirt:"#e63946", haare:"#5a3310" },
+  { name:"Zweiter Junge",  ab:10, groesse:0.68,  shirt:"#2a9d8f", haare:"#5a3310" },
   { name:"Oma",            ab:30, groesse:1.1,  shirt:"#9b5de5", haare:"#dddddd", rock:true, dutt:true, stock:true },
-  { name:"Opa",            ab:40, groesse:1.15, shirt:"#6c757d", haare:"#dddddd", bart:true, stock:true },
-  { name:"Frau",           ab:50, groesse:1.0,   shirt:"#ff70a6", haare:"#222222", rock:true },
-  { name:"Mann",           ab:60, groesse:1.0,  shirt:"#1d4ed8", haare:"#3b2414" }
+  { name:"Opa",            ab:40, groesse:1.1, shirt:"#6c757d", haare:"#dddddd", bart:true, stock:true },
+  { name:"Frau",           ab:50, groesse:1.1,   shirt:"#ff70a6", haare:"#222222", rock:true },
+  { name:"Mann",           ab:60, groesse:1.1,  shirt:"#1d4ed8", haare:"#3b2414" },
+  { name:"Blonde Frau",    ab:70, groesse:1.1,  shirt:"#f77f00", haare:"#f6d04d", rock:true, lang:true },
+  { name:"Braunhaarige Frau", ab:80, groesse:1.1, shirt:"#2a9d8f", haare:"#7a4a21", rock:true, lang:true }
 ];
 
-let zustand = "start";    // start, laeuft, ende
+let zustand = "start";    // start, laeuft, ende, gewonnen
+let liedFrame = 0, audio = null;
 let weg = 0, tempo = START_TEMPO;
 let frame, hoehe, v, verlauf, hindernisse, naechstes, mitlaeufer, endeZeit = 0;
 
@@ -64,12 +67,15 @@ function neuStarten() {
   naechstes = 60;
   mitlaeufer = [];
   zustand = "laeuft";
+  liedFrame = 0;
 }
 
 function springen() {
+  tonBereit();
   if (zustand === "laeuft") {
     if (hoehe === 0) v = SPRUNG;
   } else if (Date.now() - endeZeit > 600) {
+    musikStoppen();
     neuStarten();
   }
 }
@@ -78,6 +84,13 @@ document.addEventListener("keydown", e => {
   if (e.code === "Space") { e.preventDefault(); if (!e.repeat) springen(); }
 });
 canvas.addEventListener("pointerdown", e => { e.preventDefault(); springen(); });
+
+function zufallsHindernis() {
+  const z = Math.random();
+  if (z < 0.2) return schneehaufen;
+  if (z < 0.4) return loch;
+  return TIERE[Math.floor(Math.random() * TIERE.length)];
+}
 
 function update() {
   frame++;
@@ -103,8 +116,9 @@ function update() {
   });
 
   // Hindernisse
-  if (--naechstes <= 0) {
-    hindernisse.push({ x:850, tier:Math.random() < 0.25 ? schneehaufen : TIERE[Math.floor(Math.random() * TIERE.length)] });
+  const letzte = FIGUREN[FIGUREN.length - 1].ab;       // danach keine Hindernisse mehr
+  if (frame / 60 < letzte && --naechstes <= 0) {
+    hindernisse.push({ x:850, tier:zufallsHindernis() });
     naechstes = 65 + Math.floor(Math.random() * 45);
   }
   hindernisse.forEach(h => h.x -= tempo);
@@ -115,6 +129,16 @@ function update() {
     zustand = "ende";
     endeZeit = Date.now();
     speichern();
+    return;
+  }
+
+  // Alle da und kein Hindernis mehr: gewonnen!
+  const i = FIGUREN.length - 1;
+  if (mitlaeufer[i] && mitlaeufer[i].x >= START_X - i * ABSTAND && hindernisse.length === 0 && hoehe === 0) {
+    zustand = "gewonnen";
+    endeZeit = Date.now() + 3000;
+    speichern();
+    musikStarten();
   }
 }
 
@@ -425,6 +449,13 @@ function hintergrund() {
   });
 }
 
+// Loch im Boden als Hindernis
+function loch() {
+  ei(0, 7, 32, 11, "#ffffff", 0, false);
+  ei(0, 8, 28, 8.5, "#7d93b8");
+  ei(0, 10, 23, 5.5, "#1f2b47", 0, false);
+}
+
 function schneefall() {
   const t = performance.now() / 1000;
   for (let i = 0; i < 140; i++) {
@@ -458,6 +489,126 @@ function text(t, x, y, groesse) {
   ctx.fillText(t, x, y);
 }
 
+// ---------- Finale: Stille Nacht (Mohr / Gruber, 1818) ----------
+const SCHLAG = 0.45;   // Sekunden pro Schlag
+const LIED = [
+  "Stille Nacht, heilige Nacht,",
+  "Alles schläft, einsam wacht",
+  "Nur das traute hochheilige Paar.",
+  "Holder Knabe im lockigen Haar,",
+  "Schlaf in himmlischer Ruh,",
+  "Schlaf in himmlischer Ruh."
+];
+// [Frequenz, Schläge]
+const C4=261.6, D4=293.7, E4=329.6, F4=349.2, G4=392, A4=440, B4=493.9, C5=523.3, D5=587.3, E5=659.3, F5=698.5;
+const ZEILE1 = [[G4,1.5],[A4,.5],[G4,1],[E4,3],[G4,1.5],[A4,.5],[G4,1],[E4,3]];
+const ZEILE3 = [[A4,2],[A4,1],[C5,1.5],[B4,.5],[A4,1],[G4,1.5],[A4,.5],[G4,1],[E4,3]];
+const MELODIE = [
+  ...ZEILE1,
+  [D5,2],[D5,1],[B4,3],[C5,2],[C5,1],[G4,3],
+  ...ZEILE3, ...ZEILE3,
+  [D5,2],[D5,1],[F5,1.5],[D5,.5],[B4,1],[C5,3],[E5,3],
+  [C5,1.5],[G4,.5],[E4,1],[G4,1.5],[F4,.5],[D4,1],[C4,6]
+];
+
+function tonBereit() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+  } catch (e) {}
+}
+
+let lautstaerke = null;
+function musikStarten() {
+  if (!audio) return;
+  lautstaerke = audio.createGain();
+  lautstaerke.connect(audio.destination);
+  let t = audio.currentTime + 0.1;
+  MELODIE.forEach(([hz, schlaege]) => {
+    const dauer = schlaege * SCHLAG;
+    [[hz, 0.16], [hz / 2, 0.08]].forEach(([f, laut]) => {   // zwei Stimmen
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = "triangle"; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(laut, t + 0.06);
+      g.gain.linearRampToValueAtTime(0, t + dauer);
+      o.connect(g); g.connect(lautstaerke);
+      o.start(t); o.stop(t + dauer);
+    });
+    t += dauer;
+  });
+}
+
+function musikStoppen() {
+  if (lautstaerke) { lautstaerke.disconnect(); lautstaerke = null; }
+}
+
+// Figur von vorne, singend
+function saenger(f, x, i) {
+  const singt = liedFrame / 60 < LIED.length * 12 * SCHLAG;
+  const wippen = singt ? Math.sin(liedFrame / 25 + i) * 2 : 0;
+  const haut = "#f6c7a1";
+  ctx.save();
+  ctx.translate(x, BODEN);
+  ei(0, 2, 18, 4, "rgba(0,0,0,0.18)", 0, false);
+  ctx.scale(f.groesse, f.groesse);
+  [-5, 5].forEach(b => {
+    glied(b, -22, b, -12, b, -3, 6, f.rock ? haut : "#2f4368");
+    ei(b * 1.2, -1, 5.5, 3.2, "#5b3a29");
+  });
+  ctx.translate(0, wippen);
+  if (f.lang) form([[-11,-68],[-17,-42],[17,-42],[11,-68]], f.haare);
+  if (f.rock) form([[-9,-47],[9,-47],[7,-34],[15,-15],[-15,-15],[-7,-34]], f.shirt);
+  else form([[-10,-47],[10,-47],[9,-22],[-9,-22]], f.shirt);
+  form([[-5,-47],[0,-41],[5,-47]], "#ffffff");
+  [-1, 1].forEach(v => {
+    glied(v * 8, -43, v * 15, -35, v * 10, -28, 5, f.shirt);
+    ei(v * 10, -28, 3, 3, haut);
+  });
+  ei(-12, -60, 2.5, 3.5, haut); ei(12, -60, 2.5, 3.5, haut);
+  ei(0, -61, 12, 12.5, haut);
+  [-4.5, 4.5].forEach(a => {
+    ei(a, -63, 2.4, 2.8, "#ffffff");
+    ei(a, -62.6, 1.2, 1.6, "#223344", 0, false);
+    if (f.stock) bogen(a, -63, 3.8, 0, 6.3);
+  });
+  const mund = singt ? 2 + Math.abs(Math.sin(liedFrame / 11 + i)) * 2.5 : 1;
+  ei(0, -54.5, 2.8, mund, "#7a2a22");
+  ei(-7.5, -57, 2.2, 1.5, "rgba(230,90,90,0.4)", 0, false);
+  ei(7.5, -57, 2.2, 1.5, "rgba(230,90,90,0.4)", 0, false);
+  if (f.bart) form([[-9,-57],[-7,-48],[0,-45],[7,-48],[9,-57],[3,-50],[-3,-50]], "#e8e8e8");
+  ctx.beginPath();
+  ctx.moveTo(-12.5, -62);
+  ctx.bezierCurveTo(-14, -80, 14, -80, 12.5, -62);
+  ctx.quadraticCurveTo(6, -71, 0, -69);
+  ctx.quadraticCurveTo(-7, -71, -12.5, -62);
+  ctx.fillStyle = f.haare; ctx.fill(); ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+  if (f.dutt) ei(0, -77, 6, 5, f.haare);
+  ctx.restore();
+}
+
+function finale() {
+  const zeit = liedFrame / 60;
+  const zeile = Math.floor(zeit / (12 * SCHLAG));
+  FIGUREN.forEach((f, i) => saenger(f, 64 + i * 96, i));
+
+  // Noten fliegen aus den Mündern
+  if (zeile < LIED.length) {
+    ctx.font = "bold 24px serif"; ctx.textAlign = "center";
+    FIGUREN.forEach((f, i) => {
+      for (let n = 0; n < 2; n++) {
+        const p = (zeit * 0.5 + i * 0.37 + n * 0.5) % 1;
+        ctx.fillStyle = "rgba(30,40,90," + (1 - p) + ")";
+        ctx.fillText(n ? "♫" : "♪", 64 + i * 96 + 10 + Math.sin(p * 8 + i) * 9, BODEN - 55 * f.groesse - p * 110);
+      }
+    });
+  }
+
+  text("Gewonnen! Frohe Weihnachten!", 400, 90, 30);
+  if (zeile < LIED.length) text(LIED[zeile], 400, 140, 26);
+  else text("Leertaste = nochmal", 400, 140, 22);
+}
+
 function anzeige() {
   ctx.fillStyle = "#1d2b3a";
   ctx.textBaseline = "alphabetic";
@@ -478,6 +629,13 @@ function zeichnen() {
     figur(FIGUREN[0], START_X, 0);
     schneefall();
     text("Drücke die Leertaste zum Starten", 400, 150, 28);
+    return;
+  }
+
+  if (zustand === "gewonnen") {
+    finale();
+    schneefall();
+    anzeige();
     return;
   }
 
@@ -504,6 +662,7 @@ function schleife(jetzt) {
   zuletzt = jetzt;
   while (rest >= 1000 / 60) {
     if (zustand === "laeuft") update();
+    if (zustand === "gewonnen") liedFrame++;
     rest -= 1000 / 60;
   }
   zeichnen();
