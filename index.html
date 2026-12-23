@@ -12,7 +12,7 @@
 <body>
 <h1>Weihnachtsreise</h1>
 <canvas id="spiel" width="800" height="400"></canvas>
-<p>Springen und Fliegen: Leertaste antippen (zweimal = höher). Ducken: Leertaste gedrückt halten.</p>
+<p>Springen und Fliegen: Leertaste antippen (zweimal = höher).</p>
 
 <script>
 const canvas = document.getElementById("spiel");
@@ -186,7 +186,7 @@ function vogel() {                       // fliegt in der Luft
 function abschnitt() {
   const t = frame / 60;
   if (zustand === "start" || zustand === "gewonnen") return "";
-  if (t >= FIGUREN[4].ab && t < FIGUREN[5].ab) return "tore";
+  if (t >= FIGUREN[4].ab && t < FIGUREN[5].ab) return "";
   if (t >= FIGUREN[5].ab && t < FIGUREN[6].ab) return "see";
   return "";
 }
@@ -320,7 +320,7 @@ function santa() {
 }
 
 function zufallsHindernis() {
-  if (abschnitt() === "tore") return Math.random() < 0.5 ? torSpringen : torDucken;
+  if (false) return Math.random() < 0.5 ? torSpringen : torDucken;
   if (abschnitt() === "see") return schneekoenigin;
   const z = Math.random();
   if (z < 0.2) return schneehaufen;
@@ -1051,7 +1051,6 @@ function hinweis() {
   if (hindernisse.some(h => h.tier === schluchtGross && h.x - 430 < START_X + 400 && h.x + 430 > START_X)) text("Riesige Schlucht! Halte dich oben!", 400, 100, 30);
   else if (hindernisse.some(h => h.tier === schlucht && h.x > START_X)) text("Eine Schlucht! Flieg drüber!", 400, 100, 30);
   if (hindernisse.some(h => h.tier === lawine && h.x > START_X)) text("Lawine! Flieg drüber!", 400, 100, 30);
-  if (t >= FIGUREN[4].ab && t < FIGUREN[4].ab + 4) text("Slalom! Rot: springen, Blau: Taste halten", 400, 100, 28);
   if (t >= FIGUREN[5].ab && t < FIGUREN[5].ab + 4) text("Eissee! Schneekönigin: spring über die Eisstrahlen!", 400, 100, 26);
   if (t >= FIGUREN[2].ab + 2 && t < FIGUREN[2].ab + 5) text("Ab auf die Ski!", 400, 100, 28);
   if (t >= FIGUREN[3].ab + 3 && t < FIGUREN[3].ab + 7) text("Raketen an! Tippe, um höher zu fliegen", 400, 100, 26);
