@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weihnachtsreise</title>
+<style>
+  body { margin:0; background:#1d2b3a; color:#fff; font-family:sans-serif; text-align:center; }
+  canvas { width:100%; max-width:800px; background:#9fc0e8; touch-action:none; display:block; margin:12px auto; }
+</style>
+</head>
+<body>
+<h1>Weihnachtsreise</h1>
+<canvas id="spiel" width="800" height="400"></canvas>
+<p>Springen und Fliegen: Leertaste antippen (zweimal = höher). Ducken: Leertaste gedrückt halten.</p>
+
+<script>
+const canvas = document.getElementById("spiel");
+const ctx = canvas.getContext("2d");
+
+// ----- Einstellungen (hier kannst du ändern) -----
+const BODEN = 330;
+const BLASS = 0.5;        // wie blass der Hintergrund ist
+const START_TEMPO = 4.6;    // Geschwindigkeit am Anfang
+const ZUWACHS = 0.06;     // wird pro Sekunde gleichmässig schneller
+const MAX_TEMPO = 13;     // damit es spielbar bleibt
+const PRO_PERSON = 0.55;   // zusätzliches Tempo für jede neue Person
+const SPRUNG = 13;        // Sprungkraft
+const SCHWERKRAFT = 0.7;
+const START_X = 480;      // Position des ersten Jungen
+const ABSTAND = 55;       // Abstand zwischen den Figuren
+
+// ab = Sekunde, ab der die Figur mitläuft
+const FIGUREN = [
+  { name:"Junge",          ab:0,  groesse:0.92,  shirt:"#e63946", haare:"#5a3310" },
+  { name:"Zweiter Junge",  ab:8, groesse:0.68,  shirt:"#2a9d8f", haare:"#5a3310" },
+  { name:"Oma",            ab:24, groesse:1.1,  shirt:"#9b5de5", haare:"#dddddd", rock:true, dutt:true, stock:true },
+  { name:"Opa",            ab:32, groesse:1.1, shirt:"#6c757d", haare:"#dddddd", bart:true, stock:true },
+  { name:"Frau",           ab:48, groesse:1.1,   shirt:"#ff70a6", haare:"#222222", rock:true },
+  { name:"Mann",           ab:58, groesse:1.1,  shirt:"#1d4ed8", haare:"#3b2414" },
+  { name:"Blonde Frau",    ab:68, groesse:1.1,  shirt:"#f77f00", haare:"#f6d04d", rock:true, lang:true },
+  { name:"Braunhaarige Frau", ab:76, groesse:1.1, shirt:"#2a9d8f", haare:"#7a4a21", rock:true, lang:true }
+];
+
+let zustand = "start";    // start, laeuft, sturz, ende, gewonnen
+let liedFrame = 0, audio = null;
+let einzugFrame = 0;
+let sturzFrame = 0, sturzArt = "", sturzX = 0;
+const STURZ = 50;        // Dauer der Sturz-Animation
+const EINZUG = 280;      // so lange gehen alle ins Haus
+let weg = 0, tempo = START_TEMPO;
+let frame, hoehe, v, verlauf, hindernisse, naechstes, mitlaeufer, endeZeit = 0;
+
+// ----- Score und Speichern -----
+function meter() { return Math.floor(weg / 50); }
+
+let rekord = 0;
+try { rekord = Number(localStorage.getItem("weihnachtsreise-rekord")) || 0; } catch (e) {}
+
+function speichern() {
+  if (meter() > rekord) {
+    rekord = meter();
+    try { localStorage.setItem("weihnachtsreise-rekord", rekord); } catch (e) {}
+  }
+}
+
+function neuStarten() {
+  frame = 0; hoehe = 0; v = 0;
+  weg = 0; tempo = START_TEMPO;
+  verlauf = [];
+  hindernisse = [];
+  naechstes = 60;
+  mitlaeufer = [];
+  zustand = "laeuft";
+  santaDa = false;
+  schluchtDa = false;
+  lawineDa = false;
+  flugModus = false;
+  doppelt = false;
+  liedFrame = 0;
+  einzugFrame = 0;
+}
+
+// wie viele Mitläufer waren schon da?
+function erreicht() {
+  return FIGUREN.filter((f, i) => i > 0 && frame / 60 >= f.ab).length;
+}
+
+function weiter() {
+  const k = erreicht();
+  neuStarten();
+  if (k === 0) return;
+  // Strecke bis dorthin nachrechnen, damit Score und Tempo passen
+  while (frame < FIGUREN[k].ab * 60) {
+    frame++;
+    weg += Math.min(START_TEMPO + ZUWACHS * frame / 60 + PRO_PERSON * erreicht(), MAX_TEMPO);
+  }
+  for (let i = 1; i <= k; i++) mitlaeufer[i] = { x: START_X - i * ABSTAND };
+  schluchtDa = frame / 60 >= FIGUREN[3].ab + SCHLUCHT_NACH;
+  lawineDa = frame / 60 >= FIGUREN[3].ab + LAWINE_NACH;
+  naechstes = 110;                        // kurze Verschnaufpause
+}
+
+function springen() {
+  tonBereit();
+  tasteGedrueckt = true;
+  if (zustand === "laeuft" && hoehe === 0 && naechstesTorUnten()) return;   // ducken statt springen
+  if (zustand === "laeuft") {
+    if (flugModus) v = SCHUB;
+    else if (hoehe === 0) { v = SPRUNG; doppelt = false; }
+    else if (!doppelt) { v = SPRUNG * 0.85; doppelt = true; }   // zweiter Tipp: höher
+  } else if (zustand !== "sturz" && Date.now() - endeZeit > 600) {
+    musikStoppen();
+    if (zustand === "ende") weiter();     // nach einem Sturz
+    else neuStarten();                    // Start oder nach dem Sieg
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) springen(); }
+});
+canvas.addEventListener("pointerdown", e => { e.preventDefault(); springen(); });
+document.addEventListener("keydown", e => {       // R = ganz von vorne
+  if (e.code === "KeyR" && zustand === "ende") neuStarten();
+});
+document.addEventListener("keyup", e => { if (e.code === "Space") tasteGedrueckt = false; });
+["pointerup", "pointercancel", "pointerleave", "blur"].forEach(n =>
+  (n === "blur" ? window : canvas).addEventListener(n, () => tasteGedrueckt = false));
+
+// ----- Schlittenfahrt (Sekunden) -----
+const SCHLITTEN_START = 11;
+const SCHLITTEN_ENDE = 21;
+const STEIL = 0.18;       // wie steil der Hügel ist
+
+function aufSchlitten() {
+  const t = frame / 60;
+  return zustand !== "start" && t >= SCHLITTEN_START && t < SCHLITTEN_ENDE;
+}
+
+// erst bergab (positiv), dann bergauf (negativ)
+function neigung() {
+  if (!aufSchlitten()) return 0;
+  const t = frame / 60, mitte = (SCHLITTEN_START + SCHLITTEN_ENDE) / 2;
+  const weich = Math.min(1, (t - SCHLITTEN_START) / 1.5, (SCHLITTEN_ENDE - t) / 1.5);
+  return STEIL * weich * Math.max(-1, Math.min(1, mitte - t));
+}
+
+// Höhe des Bodens an der Stelle x
+function bodenY(x) { return BODEN + neigung() * (x - START_X); }
+
+// ----- Ski und Raketenflug -----
+const SCHUB = 6.5;         // so stark hebt ein Tipp beim Fliegen
+const FLUG_SCHWERE = 0.3;  // so schnell sinkt man wieder
+const MAX_HOEHE = 220;
+let flugModus = false;
+let doppelt = false;     // Doppelsprung schon benutzt?
+
+// Ski: sobald die dritte Person da ist
+function aufSki() {
+  const t = frame / 60;
+  if (zustand === "start" || zustand === "gewonnen") return false;
+  return t >= FIGUREN[2].ab + 2 && t < FIGUREN[4].ab;          // bei der 5. Person weg
+}
+
+// Raketen: sobald die vierte Person da ist, bis alle da sind
+function flugZeit() {
+  const t = frame / 60;
+  return t >= FIGUREN[3].ab + 3 && t < FIGUREN[4].ab;
+}
+
+function vogel() {                       // fliegt in der Luft
+  const f = Math.sin(performance.now() / 90) * 11;
+  glied(2, -2, 10, -8 - f, 20, -4 - f * 1.4, 4, "#3d5a80");
+  ei(0, 0, 14, 9, "#5b84b1");
+  ei(-3, 3, 9, 5, "#e8eefa");
+  form([[11,-2],[24,-7],[21,2]], "#3d5a80");
+  ei(-13, -5, 8, 7.5, "#5b84b1");
+  form([[-20,-7],[-29,-4],[-20,-2]], "#f2a007");
+  auge(-15, -7, 2.5);
+  glied(0, -1, 6, -10 - f, 14, -8 - f * 1.4, 4, "#46689a");
+}
+
+// ----- Slalom (5. Person) und Eissee (6. Person) -----
+function abschnitt() {
+  const t = frame / 60;
+  if (zustand === "start" || zustand === "gewonnen") return "";
+  if (t >= FIGUREN[4].ab && t < FIGUREN[5].ab) return "tore";
+  if (t >= FIGUREN[5].ab && t < FIGUREN[6].ab) return "see";
+  return "";
+}
+
+// ----- Slalomtore: rot = drüber springen, blau = ducken -----
+let tasteGedrueckt = false;
+
+function torSpringen() {                 // niedriges rotes Tor
+  [-13, 13].forEach(x => glied(x, 0, x, -18, x, -36, 3, "#d62839"));
+  form([[-13,-32],[13,-32],[13,-16],[-13,-16]], "#d62839");
+  form([[-6,-21],[0,-29],[6,-21]], "#ffffff");               // Pfeil nach oben
+}
+
+function torDucken() {                   // hohes blaues Tor
+  [-18, 18].forEach(x => glied(x, 0, x, -120, x, -245, 3.5, "#1d5fbf"));
+  form([[-18,-240],[18,-240],[18,-46],[-18,-46]], "#1d5fbf");
+  form([[-8,-66],[0,-55],[8,-66]], "#ffffff");               // Pfeil nach unten
+}
+
+function naechstesTorUnten() {
+  const vorne = hindernisse.filter(h => h.x > START_X - 45).sort((a, b) => a.x - b.x)[0];
+  return !!vorne && vorne.tier === torDucken;
+}
+
+function duckt() { return tasteGedrueckt && hoehe === 0 && naechstesTorUnten(); }
+
+// ----- Lawine während des Fluges -----
+const SCHLUCHT_NACH = 6;   // Sekunden, nachdem die vierte Person da ist
+const LAWINE_NACH = 11;
+let schluchtDa = false;
+
+function schlucht() {
+  flaeche([[-125,-1],[125,-1],[112,70],[-112,70]], verlaufFarbe(0, 70, "#5d7196", "#141c30"));
+  flaeche([[-125,-1],[-104,14],[-116,30],[-100,52],[-112,70]], "#8697b8");
+  flaeche([[125,-1],[106,18],[117,36],[101,56],[112,70]], "#8697b8");
+  ei(-128, 0, 12, 4, "#ffffff", 0, false); ei(128, 0, 12, 4, "#ffffff", 0, false);
+}
+let lawineDa = false;
+
+function lawine() {
+  const t = performance.now() / 120;
+  [[-78,-18,24],[-48,-40,33],[-8,-48,36],[34,-42,34],[70,-28,30],[96,-12,20],[-20,-14,30],[30,-12,30]].forEach(([x,y,r], i) =>
+    ei(x + Math.sin(t + i) * 3, y + Math.cos(t + i * 2) * 3, r, r, i % 2 ? "#ffffff" : "#dbe8fb"));
+  [[-60,-30],[0,-55],[45,-35],[80,-15]].forEach(([x,y], i) => bogen(x, y, 12, t / 3 + i, t / 3 + i + 2, "#8fa9d6", 3));
+}
+
+// zugefrorener See mit Pinguinen am Ufer
+function eissee() {
+  ctx.fillStyle = verlaufFarbe(BODEN - 14, 400, "#d6f0fb", "#7fbbe0");
+  ctx.fillRect(0, BODEN - 14, 800, 84);
+  ebene(400, 1, () => {
+    [[20,345,60],[150,372,90],[280,355,45],[330,390,60]].forEach(([x,y,b]) => {
+      ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.fillRect(x, y, b, 2);
+    });
+  });
+  ebene(800, 0.6, () => {
+    [[90,0.55],[520,0.45]].forEach(([x,g]) => {
+      ctx.save(); ctx.translate(x, BODEN - 14); ctx.scale(g, g); TIERE[3](); ctx.restore();
+    });
+  });
+}
+
+// ----- Santa kommt entgegen (letzte Person) -----
+let santaDa = false;
+
+function rentier(x, nase) {
+  [-10, -2, 10, 17].forEach((b, i) => {
+    const schwung = Math.sin(performance.now() / 80 + i * 1.7) * 6;
+    glied(x + b, -20, x + b + schwung, -10, x + b + schwung * 1.4, -1, 3, "#8a5a33");
+  });
+  ei(x + 4, -23, 18, 9, "#a06a3c");
+  form([[x-9,-24],[x-18,-40],[x-9,-43],[x+2,-28]], "#a06a3c");
+  ei(x - 18, -42, 10, 7, "#a06a3c", -0.2);
+  ei(x - 27, -40, 3.5, 3, nase ? "#e63946" : "#3b2414");
+  [[-15,-48,-14,-60],[-14,-55,-20,-60],[-10,-47,-4,-58],[-7,-53,-1,-53]].forEach(([a,b,c,d]) =>
+    glied(x + a, b, x + (a + c) / 2, (b + d) / 2, x + c, d, 2, "#d9b98a"));
+  auge(x - 20, -44, 2.2);
+  glied(x - 14, -34, x - 7, -30, x - 3, -34, 3, "#2f6b52");       // Halsband
+}
+
+function santa() {
+  rentier(-68, true);
+  rentier(-30, false);
+  glied(-48, -26, -5, -16, 28, -24, 1.2, "#f4c430");              // Zügel
+  glied(10, -2, 50, 3, 88, -3, 3, "#d9a520");                     // Kufe
+  glied(10, -2, 0, -4, 6, -14, 3, "#d9a520");
+  ei(74, -34, 13, 15, "#8b5a2b"); ei(72, -47, 6, 4, "#6b4423");   // Geschenkesack
+  ei(43, -34, 13, 15, "#c8102e");                                 // Santa
+  glied(38, -36, 30, -28, 27, -25, 6, "#c8102e");
+  ei(27, -25, 3.5, 3.5, "#222222");
+  ei(40, -51, 9, 9, "#f6c7a1");
+  form([[31,-50],[30,-39],[40,-33],[50,-41],[49,-50],[40,-45]], "#ffffff");
+  auge(36, -53, 2);
+  form([[31,-57],[50,-57],[58,-65],[52,-68]], "#c8102e");
+  ei(41, -57, 11, 2.8, "#ffffff"); ei(58, -65, 3.5, 3.5, "#ffffff");
+  form([[8,-24],[22,-24],[30,-17],[62,-17],[68,-28],[88,-28],[84,-9],[72,-5],[16,-5]], "#a4161a");
+  glied(12, -18, 45, -9, 84, -20, 1.5, "#f4c430");
+}
+
+function zufallsHindernis() {
+  if (abschnitt() === "tore") return Math.random() < 0.5 ? torSpringen : torDucken;
+  if (abschnitt() === "see") return TIERE[3];          // Pinguine
+  const z = Math.random();
+  if (z < 0.2) return schneehaufen;
+  if (z < 0.4) return loch;
+  return TIERE[Math.floor(Math.random() * TIERE.length)];
+}
+
+function update() {
+  frame++;
+  const dabei = FIGUREN.filter((f, i) => i > 0 && frame / 60 >= f.ab).length;
+  tempo = Math.min(START_TEMPO + ZUWACHS * frame / 60 + PRO_PERSON * dabei, MAX_TEMPO);
+  weg += tempo;
+
+  // Sprung des ersten Jungen
+  if (flugZeit()) flugModus = true;
+  hoehe += v;
+  if (hoehe > 0) v -= flugModus ? FLUG_SCHWERE : SCHWERKRAFT;
+  if (hoehe <= 0) { hoehe = 0; v = 0; }
+  if (hoehe > MAX_HOEHE) { hoehe = MAX_HOEHE; v = 0; }
+  if (flugModus && !flugZeit() && hoehe === 0) flugModus = false;   // gelandet
+  verlauf.push({ weg:weg, hoehe:hoehe });
+
+  // neue Mitläufer
+  const sekunden = frame / 60;
+  FIGUREN.forEach((f, i) => {
+    if (i > 0 && sekunden >= f.ab && !mitlaeufer[i]) {
+      mitlaeufer[i] = { x:-50 };
+    }
+  });
+  mitlaeufer.forEach((m, i) => {
+    if (m) m.x = Math.min(m.x + 3, START_X - i * ABSTAND);
+  });
+
+  // Hindernisse
+  const letzte = FIGUREN[FIGUREN.length - 1].ab;       // danach keine Hindernisse mehr
+  const lawinenZeit = FIGUREN[3].ab + LAWINE_NACH;
+  const schluchtZeit = FIGUREN[3].ab + SCHLUCHT_NACH;
+  const platzFuerLawine = frame / 60 > schluchtZeit - 3 && frame / 60 < lawinenZeit + 4;   // Platz für beides
+  if (!schluchtDa && frame / 60 >= schluchtZeit) {
+    schluchtDa = true;
+    hindernisse.push({ x:980, tier:schlucht });
+  }
+  lawineDa = true;   // Lawine ist abgeschafft
+  if (frame / 60 < letzte && !platzFuerLawine && --naechstes <= 0) {
+    if (flugModus && Math.random() < 0.55) hindernisse.push({ x:850, tier:vogel, luft:90 + Math.random() * 100 });
+    else hindernisse.push({ x:850, tier:zufallsHindernis() });
+    // auf dem See kommen viel mehr Hindernisse
+    naechstes = frame / 60 < FIGUREN[1].ab ? 46 + Math.floor(Math.random() * 16)
+      : abschnitt() === "see" ? 46 + Math.floor(Math.random() * 16) : 65 + Math.floor(Math.random() * 45);
+  }
+  // wenn alle da sind: einmal Santa mit Rentieren
+  if (!santaDa && frame / 60 >= letzte + 2 && hindernisse.length === 0) {
+    santaDa = true;
+    hindernisse.push({ x:900, tier:santa });
+  }
+  hindernisse.forEach(h => h.x -= tempo + (TIERE.includes(h.tier) ? 1.2 : 0));  // Tiere laufen selbst
+  hindernisse = hindernisse.filter(h => h.x > (h.tier === santa || h.tier === lawine || h.tier === schlucht ? -140 : -60));
+
+  // Zusammenstoss (nur der erste Junge zählt)
+  // ins Loch fällt man nur, wenn man (fast) am Boden ist
+  const treffer = hindernisse.find(h => h.tier === schlucht
+    ? Math.abs(h.x - START_X) < 115 && hoehe < 8
+    : h.tier === torDucken
+    ? Math.abs(h.x - START_X) < 22 && !duckt() && hoehe < 240
+    : h.tier === lawine
+    ? Math.abs(h.x - START_X) < 90 && hoehe < 60
+    : h.tier === santa
+    ? h.x - 85 < START_X && h.x + 80 > START_X && hoehe < 38
+    : h.luft
+    ? Math.abs(h.x - START_X) < 28 && h.luft > hoehe - 6 && h.luft < hoehe + 58
+    : Math.abs(h.x - START_X) < (h.tier === loch ? 20 : 28) && hoehe < (h.tier === loch ? 8 : 32));
+  if (treffer) {
+    zustand = "sturz";
+    sturzFrame = 0;
+    sturzArt = treffer.tier === loch || treffer.tier === schlucht ? "fallen" : "kippen";
+    sturzX = treffer.tier === schlucht ? START_X : treffer.x;
+    speichern();
+    return;
+  }
+
+  // Alle da und kein Hindernis mehr: gewonnen!
+  const i = FIGUREN.length - 1;
+  if (mitlaeufer[i] && mitlaeufer[i].x >= START_X - i * ABSTAND && santaDa && hindernisse.length === 0 && hoehe === 0) {
+    zustand = "gewonnen";
+    endeZeit = Date.now() + 8000;
+    speichern();
+  }
+}
+
+// Mitläufer springen genau dort, wo auch der erste Junge gesprungen ist
+function hoeheBei(x) {
+  const ziel = weg - (START_X - x);
+  for (let i = verlauf.length - 1; i >= 0; i--) {
+    if (verlauf[i].weg <= ziel) return verlauf[i].hoehe;
+  }
+  return 0;
+}
+
+// ---------- Zeichen-Helfer ----------
+const UMRISS = "#2b2118";
+
+function ei(x, y, rx, ry, farbe, winkel = 0, rand = true) {
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, winkel, 0, Math.PI * 2);
+  ctx.fillStyle = farbe; ctx.fill();
+  if (rand) { ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke(); }
+}
+
+// Form aus Punkten
+function form(punkte, farbe) {
+  ctx.beginPath();
+  punkte.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  ctx.closePath();
+  ctx.fillStyle = farbe; ctx.fill();
+  ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+}
+
+// Arm oder Bein mit Umriss und Gelenk
+function glied(x1, y1, x2, y2, x3, y3, dicke, farbe) {
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  [[dicke + 2.4, UMRISS], [dicke, farbe]].forEach(([w, c]) => {
+    ctx.lineWidth = w; ctx.strokeStyle = c;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(x2, y2, x3, y3); ctx.stroke();
+  });
+}
+
+function bogen(x, y, r, von, bis, farbe = UMRISS, breite = 1.2) {
+  ctx.strokeStyle = farbe; ctx.lineWidth = breite;
+  ctx.beginPath(); ctx.arc(x, y, r, von, bis); ctx.stroke();
+}
+
+// ---------- Menschen (Blick nach rechts) ----------
+function figur(f, x, h, sitzt) {
+  ctx.save();
+  ctx.translate(x, bodenY(x) - h + (sitzt ? 25 * f.groesse - 13 : 0));
+  if (h === 0 && !sitzt) ei(0, 2, 18, 4, "rgba(0,0,0,0.18)", 0, false);
+  ctx.scale(f.groesse, f.groesse);
+  // der erste Junge duckt sich per Taste, die anderen automatisch unter dem Tor
+  if (!sitzt && h === 0 && (x === START_X ? duckt() : hindernisse.some(t => t.tier === torDucken && Math.abs(t.x - x) < 50)))
+    ctx.scale(1.15, 0.52);
+
+  const ski = !sitzt && aufSki();
+  const s = sitzt ? 0 : ski ? 0.4 : h > 0 ? 0.9 : Math.sin(frame / 5);
+  if (!sitzt && abschnitt() === "see") {                      // Kufen
+    [-1, 1].forEach(v => {
+      const fx = v * s * 11, fy = -3 - Math.max(0, v * s) * 5;
+      glied(fx - 4, fy + 8, fx + 6, fy + 9, fx + 12, fy + 5, 1.6, "#9aa4b5");
+    });
+  }
+  if (ski) {
+    glied(-24, 1, 6, 4, 26, 0, 3, "#c0392b");               // Ski mit Spitze
+    glied(26, 0, 33, -2, 34, -8, 3, "#c0392b");
+    if (flugModus) {                                         // Raketenantrieb
+      if (h > 0) {
+        const l = 16 + Math.random() * 12 + (v > 0 ? 12 : 0);
+        form([[-30,-9],[-30 - l,-4],[-30,1]], "#ff8c1a");
+        form([[-30,-7],[-30 - l * 0.55,-4],[-30,-1]], "#ffe066");
+      }
+      form([[-30,-10],[-14,-10],[-8,-4],[-14,2],[-30,2]], "#b8c0cc");
+      form([[-28,-10],[-32,-16],[-21,-10]], "#d62839");
+    }
+  }
+  const haut = "#f6c7a1";
+
+  // hinterer Arm und hinteres Bein
+  glied(-2, -43, -10, -35, -11 - s * 6, -27, 5, f.shirt);
+  ei(-11 - s * 6, -26, 3, 3, haut);
+  if (!sitzt) bein(-s, f);
+
+  // vorderes Bein
+  if (sitzt) {
+    glied(0, -25, 15, -31, 22, -19, 6.5, "#2f4368");
+    ei(25, -18, 6, 3.4, "#5b3a29");
+  } else bein(s, f);
+
+  // Oberkörper
+  if (f.rock) {
+    form([[-8,-47],[8,-47],[7,-34],[14,-15],[-14,-15],[-7,-34]], f.shirt);
+    ei(0, -33, 7.5, 1.8, "rgba(0,0,0,0.3)", 0, false);
+  } else {
+    form([[-9,-47],[9,-47],[8,-24],[-8,-24]], f.shirt);
+    ctx.fillStyle = "#3b2a1a"; ctx.fillRect(-8, -26, 16, 3);
+    ctx.fillStyle = "#f4d35e"; ctx.fillRect(1, -26, 4, 3);
+  }
+  form([[-5,-47],[0,-41],[5,-47]], "#ffffff");               // Kragen
+  ei(1, -37, 1, 1, "#ffffff"); ei(1, -31, 1, 1, "#ffffff");  // Knöpfe
+
+  // Hals und Haare hinten
+  ctx.fillStyle = haut; ctx.fillRect(-3, -51, 6, 5);
+  if (f.lang) form([[-10,-68],[-15,-52],[-17,-40],[-8,-43],[-2,-55]], f.haare);
+
+  // Kopf
+  ei(1, -61, 12, 12.5, haut);
+  ei(-6, -60, 2.8, 3.8, haut);                                // Ohr
+  bogen(-6, -60, 1.4, 1.6, 4.7);
+
+  // Augen, Brauen, Nase, Mund, Wange
+  [3, 9].forEach(ax => {
+    ei(ax, -62, 2.4, 3, "#ffffff");
+    ei(ax + 0.8, -61.5, 1.3, 1.7, "#3a5a78", 0, false);
+    ei(ax + 1.1, -61.7, 0.7, 0.9, "#000000", 0, false);
+    ei(ax + 1.4, -62.4, 0.45, 0.45, "#ffffff", 0, false);
+    bogen(ax, -64.5, 3, 4.0, 5.4, f.haare === "#dddddd" ? "#999999" : f.haare, 1.6);
+  });
+  ei(12.5, -58, 2.4, 2, haut);
+  bogen(6, -57, 4, 0.4, 2.3, "#9c3b2e", 1.4);
+  ei(1, -56, 2.6, 1.7, "rgba(230,90,90,0.35)", 0, false);
+
+  // Haare oben
+  ctx.beginPath();
+  ctx.moveTo(-11, -58);
+  ctx.bezierCurveTo(-18, -78, 8, -82, 13, -68);
+  ctx.quadraticCurveTo(6, -71, 2, -68);
+  ctx.quadraticCurveTo(-5, -68, -6, -64);
+  ctx.quadraticCurveTo(-9, -63, -11, -58);
+  ctx.fillStyle = f.haare; ctx.fill();
+  ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+  bogen(-1, -66, 7, 3.6, 4.8, "rgba(255,255,255,0.45)", 1.5);
+
+  if (f.dutt) { ei(-11, -73, 6, 5.5, f.haare); bogen(-11, -73, 3, 0, 4, "#999999"); }
+  if (f.dutt || f.stock) {                                     // Brille
+    bogen(3, -62, 3.6, 0, 6.3); bogen(10.5, -62, 3.6, 0, 6.3);
+    ctx.beginPath(); ctx.moveTo(-0.5, -62); ctx.lineTo(-6, -61); ctx.stroke();
+  }
+  if (f.bart) {
+    form([[-3,-55],[3,-49],[9,-48],[13,-54],[7,-53]], "#e8e8e8");
+    ei(8, -55, 4.5, 1.7, "#e8e8e8", 0.15);
+  }
+
+  // vorderer Arm mit Hand
+  const hx = ski ? 14 : f.stock ? 17 : 10 + s * 7, hy = ski ? -34 : f.stock ? -31 : -28;
+  if (ski) {                                     // Skistöcke unter die Arme geklemmt
+    [-3, 3].forEach(d => {
+      glied(hx + 2, hy + d / 3, -10, -35 + d, -40, -33 + d * 1.6, 1.6, "#d9dee6");
+      bogen(-35, -33.4 + d * 1.4, 2.8, 0, 6.3, "#222222", 1.6);
+    });
+  }
+  glied(1, -43, ski ? -4 : 8, ski ? -31 : -33, hx, hy, 5, f.shirt);
+  if (f.stock && !ski) {
+    glied(hx, hy - 2, hx + 3, hy - 4, hx + 4, 0, 2.5, "#8b5a2b");
+  }
+  ei(hx, hy, 3.2, 3.2, haut);
+  ctx.restore();
+}
+
+function bein(s, f) {
+  const fx = s * 11, fy = -3 - Math.max(0, s) * 5;
+  const hose = f.rock ? "#f6c7a1" : "#2f4368";
+  glied(0, f.rock ? -18 : -25, fx * 0.3 + 4, -13, fx, fy, f.rock ? 4.5 : 6.5, hose);
+  ei(fx + 3, fy + 1, 6.5, 3.4, "#5b3a29");                    // Schuh
+  ei(fx + 3, fy + 3, 6, 1.2, "#eeeeee", 0, false);            // Sohle
+}
+
+// ---------- Eigene Tiere als Hindernisse ----------
+function auge(x, y, r) {
+  ei(x, y, r, r * 1.15, "#ffffff");
+  ei(x - r * 0.3, y, r * 0.5, r * 0.6, "#000000", 0, false);
+  ei(x - r * 0.45, y - r * 0.25, r * 0.17, r * 0.17, "#ffffff", 0, false);
+}
+
+// Laufbewegung: schwingt hin und her, während sich die Welt bewegt
+function takt(versatz) { return Math.sin(weg / 13 + (versatz || 0)); }
+
+// vier Beine, die abwechselnd nach vorne greifen
+function laufBeine(stellen, dicke, fell, huf) {
+  stellen.forEach((x, i) => {
+    const phase = [0, Math.PI, Math.PI, 0][i];
+    const vor = takt(phase) * 7;
+    const hoch = Math.max(0, Math.cos(weg / 13 + phase)) * 5;   // Bein anheben
+    glied(x, -18, x + vor * 0.3 - 3, -10 - hoch / 2, x - vor, -2 - hoch, dicke, fell);
+    ei(x - vor, -hoch, 3.2, 2.2, huf);
+  });
+}
+
+const TIERE = [
+  function eichhoernchen() {            // mit Schal und Eichel
+    ctx.translate(0, -Math.abs(takt()) * 9);                     // hüpft
+    ctx.rotate(takt() * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(8, -6);
+    ctx.bezierCurveTo(36, -4, 38, -34, 24, -46);
+    ctx.bezierCurveTo(14, -56, -2, -46, 8, -38);
+    ctx.bezierCurveTo(18, -37, 18, -24, 6, -18);
+    ctx.closePath();
+    ctx.fillStyle = "#c8642d"; ctx.fill(); ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+    bogen(20, -28, 10, -1.2, 0.8, "#eea766", 3);
+    ei(2, -14, 11, 13, "#b5541f");
+    ei(-1, -12, 6, 9, "#fbe3c4");
+    ei(7, -5, 8, 6, "#b5541f"); ei(2, 0, 8, 2.8, "#8a3d15");
+    form([[-6,-39],[-4,-50],[1,-38]], "#b5541f");
+    ei(-6, -30, 11, 9.5, "#c8642d");
+    ei(-12, -27, 6, 4.5, "#fbe3c4");
+    ei(-17, -29, 2, 1.7, "#222222");
+    auge(-9, -33, 3);
+    glied(-12, -21, -3, -18, 6, -22, 4, "#2e8b57");              // Schal
+    ei(-13, -13, 4.5, 5, "#c99a4b");                             // Eichel
+    ei(-13, -17, 5.5, 2.6, "#6b4423");
+    glied(-2, -18, -5, -10, -11, -12, 3, "#c8642d");
+  },
+  function giraffe() {                  // Giraffenbaby mit Ohrenschützern
+    laufBeine([-6, 2, 12, 19], 3.5, "#e9b44c", "#5a3d28");
+    ctx.translate(0, -Math.abs(takt()) * 2);                     // Körper wippt
+    glied(20, -24, 27, -20, 26, -10, 2, "#e9b44c");
+    ei(7, -23, 17, 10, "#e9b44c");
+    form([[-9,-24],[-18,-50],[-10,-52],[1,-29]], "#e9b44c");
+    [[-10,-40],[-6,-32],[5,-26],[15,-22],[8,-18],[-13,-46]].forEach(([x,y]) => ei(x, y, 3, 2.6, "#9a5b23", 0.5, false));
+    ei(-18, -54, 10, 7, "#e9b44c", 0.25);
+    ei(-25, -52, 5, 4, "#f6dba5");
+    glied(-15, -60, -14, -63, -13, -66, 1.8, "#9a5b23");
+    bogen(-15, -55, 8, 3.5, 5.9, "#2a7de1", 2);
+    ei(-9, -55, 4, 4.5, "#2a7de1");
+    auge(-20, -56, 2.5);
+    glied(-15, -36, -8, -32, -5, -38, 4, "#d62839");            // Schal
+  },
+  function zebra() {                    // mit Weihnachtsmütze
+    laufBeine([-8, 0, 12, 19], 4, "#ffffff", "#222222");
+    ctx.translate(0, -Math.abs(takt()) * 2);
+    glied(21, -26, 29, -22, 27, -9, 2.5, "#222222");
+    ei(6, -22, 19, 11, "#ffffff");
+    form([[-12,-25],[-20,-39],[-9,-44],[0,-30]], "#ffffff");
+    [-3, 5, 13].forEach(x => form([[x,-32],[x+4,-32],[x+1,-13],[x-2,-14]], "#222222"));
+    form([[-16,-34],[-6,-37],[-5,-34],[-14,-31]], "#222222");
+    ei(-21, -40, 11, 8, "#ffffff", -0.3);
+    ei(-29, -37, 5.5, 4.5, "#555555");
+    ei(-15, -49, 2.5, 5, "#ffffff", 0.4);
+    auge(-22, -43, 2.5);
+    form([[-22,-47],[-8,-60],[-11,-45]], "#d62839");
+    ei(-7, -60, 3, 3, "#ffffff"); ei(-17, -46, 7, 2.2, "#ffffff", 0.15);
+  },
+  function pinguin() {                  // mit Bommelmütze und Schal
+    const t = takt();                                            // watschelt
+    ei(-6 - t * 4, -Math.max(0, t) * 5, 7, 2.8, "#f2a007");
+    ei(8 + t * 4, -Math.max(0, -t) * 5, 7, 2.8, "#f2a007");
+    ctx.rotate(t * 0.16);
+    ei(1, -20, 15, 21, "#27374d");
+    ei(-3, -17, 10, 16, "#ffffff");
+    ei(13, -19, 4, 11, "#1b2838", -0.35);
+    auge(-8, -30, 3); auge(1, -30, 3);
+    form([[-9,-26],[-19,-23],[-8,-21]], "#f2a007");
+    ctx.beginPath(); ctx.ellipse(0, -36, 12, 10, 0, Math.PI, 0); ctx.closePath();
+    ctx.fillStyle = "#2a9d8f"; ctx.fill(); ctx.strokeStyle = UMRISS; ctx.stroke();
+    ei(0, -36, 13, 2.5, "#f4d35e"); ei(0, -47, 4, 4, "#f4d35e");
+    glied(-11, -17, 0, -13, 12, -18, 4, "#d62839");
+    glied(8, -16, 12, -11, 11, -6, 3.5, "#d62839");
+  }
+];
+
+// ---------- Winterlandschaft ----------
+function verlaufFarbe(y1, y2, oben, unten) {
+  const g = ctx.createLinearGradient(0, y1, 0, y2);
+  g.addColorStop(0, oben); g.addColorStop(1, unten);
+  return g;
+}
+
+function flaeche(punkte, farbe) {
+  ctx.beginPath();
+  punkte.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  ctx.closePath();
+  ctx.fillStyle = farbe; ctx.fill();
+}
+
+// wiederholt ein Bild endlos; tiefe = wie schnell es vorbeizieht
+function ebene(breite, tiefe, malen) {
+  const versatz = -((weg * tiefe) % breite);
+  for (let x = versatz - breite; x < 800 + breite; x += breite) {
+    ctx.save(); ctx.translate(x, 0); malen(); ctx.restore();
+  }
+}
+
+function berge() {
+  [[0,150,190],[230,110,240],[520,140,210]].forEach(([x, spitze, b]) => {
+    flaeche([[x-b,330],[x,spitze],[x+b,330]], verlaufFarbe(spitze, 330, "#7f97b8", "#b7c9e0"));
+    const k = b * 0.28, y = spitze + (330 - spitze) * 0.28;
+    flaeche([[x,spitze],[x+k,y],[x+k*0.5,y-7],[x+k*0.1,y+6],[x-k*0.4,y-6],[x-k,y]], "#f4f8ff");
+  });
+}
+
+function haus(x, y, b, h, wand) {
+  ctx.fillStyle = wand; ctx.fillRect(x, y - h, b, h);
+  ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fillRect(x + b * 0.7, y - h, b * 0.3, h);
+  ctx.fillStyle = "#6b4a3a"; ctx.fillRect(x + b * 0.72, y - h - b * 0.45, 7, 18);   // Kamin
+  flaeche([[x-6,y-h+2],[x+b/2,y-h-b*0.5],[x+b+6,y-h+2]], "#7a3b32");
+  flaeche([[x-7,y-h],[x+b/2,y-h-b*0.55],[x+b+7,y-h],[x+b,y-h-2],[x+b/2,y-h-b*0.38],[x,y-h-2]], "#ffffff");
+  [0.14, 0.62].forEach(a => {                                                        // Fenster mit Licht
+    const fx = x + b * a, fy = y - h + 9;
+    ctx.fillStyle = "#ffd56b"; ctx.fillRect(fx, fy, 11, 11);
+    ctx.fillStyle = "#6b4a3a"; ctx.fillRect(fx + 5, fy, 1.5, 11); ctx.fillRect(fx, fy + 5, 11, 1.5);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(fx - 2, fy + 11, 15, 3);
+  });
+  ctx.fillStyle = "#4a2f22"; ctx.fillRect(x + b * 0.4, y - 17, 10, 17);
+}
+
+function kirche(x, y) {
+  ctx.fillStyle = "#e9dfcf"; ctx.fillRect(x, y - 80, 24, 80);
+  flaeche([[x-4,y-80],[x+12,y-128],[x+28,y-80]], "#44566e");
+  flaeche([[x+12,y-128],[x+20,y-104],[x+12,y-108],[x+4,y-104]], "#ffffff");
+  ei(x + 12, y - 64, 6, 6, "#fff6d0");
+  ctx.fillStyle = "#ffd56b"; ctx.fillRect(x + 8, y - 42, 8, 16);
+}
+
+function dorf() {
+  haus(60, 300, 46, 34, "#c98d62");
+  haus(118, 306, 38, 28, "#d9c3a0");
+  kirche(172, 304);
+  haus(205, 302, 52, 36, "#a86b55");
+  haus(520, 298, 42, 32, "#d9c3a0");
+  haus(576, 305, 50, 34, "#8f6f8c");
+}
+
+function tanne(x, y, h) {
+  ctx.fillStyle = "#5a3d28"; ctx.fillRect(x - h * 0.05, y - h * 0.14, h * 0.1, h * 0.14);
+  for (let i = 0; i < 4; i++) {
+    const unten = y - h * 0.1 - i * h * 0.2, b = h * (0.34 - i * 0.055), spitze = unten - h * 0.33;
+    flaeche([[x-b,unten],[x,spitze],[x+b,unten]], verlaufFarbe(spitze, unten, "#2f6b52", "#1d4a3b"));
+    flaeche([[x,spitze],[x+b*0.62,unten-h*0.125],[x+b*0.3,unten-h*0.11],[x+b*0.1,unten-h*0.15],
+             [x-b*0.2,unten-h*0.1],[x-b*0.62,unten-h*0.125]], "#f7fbff");
+    ei(x - b * 0.75, unten - 1.5, b * 0.2, 2.2, "#f7fbff", 0, false);
+    ei(x + b * 0.6, unten - 1.5, b * 0.22, 2.2, "#f7fbff", 0, false);
+  }
+}
+
+function waldHinten() {
+  [[20,70],[285,95],[318,65],[420,85],[455,110],[660,75],[700,100]].forEach(([x,h]) => tanne(x, 322, h));
+}
+
+function huegel() {
+  ctx.fillStyle = verlaufFarbe(280, 330, "#eef4fd", "#d3e0f2");
+  ctx.beginPath(); ctx.moveTo(0, 330); ctx.lineTo(0, 300);
+  ctx.bezierCurveTo(130, 270, 260, 322, 400, 300);
+  ctx.bezierCurveTo(540, 278, 670, 322, 800, 300);
+  ctx.lineTo(800, 330); ctx.fill();
+}
+
+// beide Jungen auf einem Schlitten
+function schlittenFahrt() {
+  const winkel = Math.atan(neigung());
+  ctx.save();
+  ctx.translate(START_X - 18, bodenY(START_X - 18) - hoehe);
+  ctx.rotate(winkel);
+  glied(-42, 0, 20, 2, 44, 0, 3, "#8a8f99");                  // Kufe
+  glied(44, 0, 58, -2, 50, -14, 3, "#8a8f99");
+  [-30, 0, 30].forEach(x => glied(x, -10, x, -5, x, 0, 3, "#8b5a2b"));
+  glied(-42, -12, 0, -12, 40, -12, 6, "#c0392b");             // Sitz
+  glied(40, -12, 50, -14, 54, -22, 1.5, "#5a3d28");           // Schnur
+  ctx.restore();
+  figur(FIGUREN[1], START_X - 40, hoehe, true);
+  figur(FIGUREN[0], START_X - 2, hoehe, true);
+}
+
+// zeichnet den ersten Jungen (oder den Schlitten) beim Stürzen
+function mitSturz(malen) {
+  if (zustand !== "sturz" && zustand !== "ende") return malen();
+  const p = Math.min(1, sturzFrame / STURZ);
+  const boden = bodenY(START_X);
+  ctx.save();
+  if (sturzArt === "fallen") {
+    ctx.beginPath(); ctx.rect(0, 0, 800, boden + 8); ctx.clip();   // unter dem Boden unsichtbar
+    ctx.translate((sturzX - START_X) * Math.min(1, p * 3), p * p * 190);
+    malen();
+  } else {
+    const k = Math.min(1, p * 1.8);
+    ctx.translate(START_X - 8, boden);
+    ctx.rotate(-k * k * 1.5);                                      // fällt nach hinten um
+    ctx.translate(-(START_X - 8), -boden + hoehe * k);
+    malen();
+  }
+  ctx.restore();
+  if (sturzArt === "kippen" && p > 0.55) {                         // Sternchen
+    ctx.font = "bold 22px serif"; ctx.textAlign = "center"; ctx.fillStyle = "#e0a800";
+    for (let i = 0; i < 3; i++) {
+      const w = performance.now() / 250 + i * 2.1;
+      ctx.fillText("★", START_X - 62 + Math.cos(w) * 22, boden - 32 + Math.sin(w) * 8);
+    }
+  }
+}
+
+function hintergrund() {
+  ctx.fillStyle = verlaufFarbe(0, 330, "#9fc0e8", "#e8eefa");
+  ctx.fillRect(0, 0, 800, 400);
+  ebene(760, 0.05, berge);
+  ebene(800, 0.2, huegel);
+  ebene(800, 0.2, dorf);
+  ebene(780, 0.45, waldHinten);
+
+  // Dunstschleier: macht den Hintergrund blasser (0 = kräftig, 1 = ganz weiss)
+  ctx.fillStyle = "rgba(232,240,252," + BLASS + ")";
+  ctx.fillRect(0, 0, 800, BODEN);
+
+  // Schneeboden (auf dem Schlitten als Hügel)
+  ctx.fillStyle = "#dce7f6";
+  ctx.fillRect(0, BODEN, 800, 70);
+  flaeche([[0,bodenY(0)],[800,bodenY(800)],[800,400],[0,400]], verlaufFarbe(BODEN, 400, "#ffffff", "#cfdcf0"));
+  if (abschnitt() === "see") eissee();
+  else if (neigung() === 0)
+  ebene(400, 1, () => {
+    [[30,346,26],[150,372,40],[260,352,18],[340,388,30]].forEach(([x,y,b]) =>
+      ei(x, y, b, 3, "rgba(120,150,200,0.22)", 0, false));
+  });
+}
+
+// Loch im Boden als Hindernis
+function loch() {
+  ei(0, 7, 32, 11, "#ffffff", 0, false);
+  ei(0, 8, 28, 8.5, "#7d93b8");
+  ei(0, 10, 23, 5.5, "#1f2b47", 0, false);
+}
+
+function schneefall() {
+  const t = performance.now() / 1000;
+  for (let i = 0; i < 140; i++) {
+    const r = 1 + (i % 3) * 0.9;
+    const x = ((i * 137.5 + Math.sin(t + i) * 14 - weg * 0.1 * r) % 800 + 800) % 800;
+    const y = (i * 71.3 + t * (18 + r * 14)) % 400;
+    ei(x, y, r, r, "rgba(255,255,255,0.92)", 0, false);
+  }
+}
+
+// Schneehaufen als Hindernis
+function schneehaufen() {
+  ei(3, 3, 32, 5, "rgba(80,110,160,0.3)", 0, false);
+  ctx.beginPath();
+  ctx.moveTo(-28, 2);
+  ctx.bezierCurveTo(-32, -16, -18, -22, -11, -19);
+  ctx.bezierCurveTo(-10, -38, 13, -38, 13, -21);
+  ctx.bezierCurveTo(24, -25, 33, -12, 28, 2);
+  ctx.closePath();
+  ctx.fillStyle = verlaufFarbe(-34, 2, "#ffffff", "#a9c1e4"); ctx.fill();
+  ctx.strokeStyle = "#5f7aa6"; ctx.lineWidth = 1.5; ctx.stroke();
+  bogen(1, -20, 9, 3.6, 4.8, "#ffffff", 3);
+  [[-15,-8],[5,-12],[17,-6]].forEach(([x,y]) => ei(x, y, 2, 1.4, "#ffffff", 0, false));
+}
+
+function text(t, x, y, groesse) {
+  ctx.fillStyle = "#1d2b3a";
+  ctx.font = "bold " + groesse + "px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(t, x, y);
+}
+
+// ---------- Finale: Stille Nacht (Mohr / Gruber, 1818) ----------
+const SCHLAG = 0.45;   // Sekunden pro Schlag
+const LIED = [
+  "Stille Nacht, heilige Nacht,",
+  "Alles schläft, einsam wacht",
+  "Nur das traute hochheilige Paar.",
+  "Holder Knabe im lockigen Haar,",
+  "Schlaf in himmlischer Ruh,",
+  "Schlaf in himmlischer Ruh."
+];
+// [Frequenz, Schläge]
+const C4=261.6, D4=293.7, E4=329.6, F4=349.2, G4=392, A4=440, B4=493.9, C5=523.3, D5=587.3, E5=659.3, F5=698.5;
+const ZEILE1 = [[G4,1.5],[A4,.5],[G4,1],[E4,3],[G4,1.5],[A4,.5],[G4,1],[E4,3]];
+const ZEILE3 = [[A4,2],[A4,1],[C5,1.5],[B4,.5],[A4,1],[G4,1.5],[A4,.5],[G4,1],[E4,3]];
+const MELODIE = [
+  ...ZEILE1,
+  [D5,2],[D5,1],[B4,3],[C5,2],[C5,1],[G4,3],
+  ...ZEILE3, ...ZEILE3,
+  [D5,2],[D5,1],[F5,1.5],[D5,.5],[B4,1],[C5,3],[E5,3],
+  [C5,1.5],[G4,.5],[E4,1],[G4,1.5],[F4,.5],[D4,1],[C4,6]
+];
+
+function tonBereit() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+  } catch (e) {}
+}
+
+let lautstaerke = null;
+function musikStarten() {
+  if (!audio) return;
+  lautstaerke = audio.createGain();
+  lautstaerke.connect(audio.destination);
+  let t = audio.currentTime + 0.1;
+  MELODIE.forEach(([hz, schlaege]) => {
+    const dauer = schlaege * SCHLAG;
+    [[hz, 0.16], [hz / 2, 0.08]].forEach(([f, laut]) => {   // zwei Stimmen
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = "triangle"; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(laut, t + 0.06);
+      g.gain.linearRampToValueAtTime(0, t + dauer);
+      o.connect(g); g.connect(lautstaerke);
+      o.start(t); o.stop(t + dauer);
+    });
+    t += dauer;
+  });
+}
+
+function musikStoppen() {
+  if (lautstaerke) { lautstaerke.disconnect(); lautstaerke = null; }
+}
+
+// Figur von vorne, singend
+function saenger(f, x, i) {
+  const singt = liedFrame / 60 < LIED.length * 12 * SCHLAG;
+  const wippen = singt ? Math.sin(liedFrame / 25 + i) * 2 : 0;
+  const haut = "#f6c7a1";
+  ctx.save();
+  ctx.translate(x, BODEN);
+  ei(0, 2, 18, 4, "rgba(0,0,0,0.18)", 0, false);
+  ctx.scale(f.groesse, f.groesse);
+  [-5, 5].forEach(b => {
+    glied(b, -22, b, -12, b, -3, 6, f.rock ? haut : "#2f4368");
+    ei(b * 1.2, -1, 5.5, 3.2, "#5b3a29");
+  });
+  ctx.translate(0, wippen);
+  if (f.lang) form([[-11,-68],[-17,-42],[17,-42],[11,-68]], f.haare);
+  if (f.rock) form([[-9,-47],[9,-47],[7,-34],[15,-15],[-15,-15],[-7,-34]], f.shirt);
+  else form([[-10,-47],[10,-47],[9,-22],[-9,-22]], f.shirt);
+  form([[-5,-47],[0,-41],[5,-47]], "#ffffff");
+  [-1, 1].forEach(v => {
+    glied(v * 8, -43, v * 15, -35, v * 10, -28, 5, f.shirt);
+    ei(v * 10, -28, 3, 3, haut);
+  });
+  ei(-12, -60, 2.5, 3.5, haut); ei(12, -60, 2.5, 3.5, haut);
+  ei(0, -61, 12, 12.5, haut);
+  [-4.5, 4.5].forEach(a => {
+    ei(a, -63, 2.4, 2.8, "#ffffff");
+    ei(a, -62.6, 1.2, 1.6, "#223344", 0, false);
+    if (f.stock) bogen(a, -63, 3.8, 0, 6.3);
+  });
+  const mund = singt ? 2 + Math.abs(Math.sin(liedFrame / 11 + i)) * 2.5 : 1;
+  ei(0, -54.5, 2.8, mund, "#7a2a22");
+  ei(-7.5, -57, 2.2, 1.5, "rgba(230,90,90,0.4)", 0, false);
+  ei(7.5, -57, 2.2, 1.5, "rgba(230,90,90,0.4)", 0, false);
+  if (f.bart) form([[-9,-57],[-7,-48],[0,-45],[7,-48],[9,-57],[3,-50],[-3,-50]], "#e8e8e8");
+  ctx.beginPath();
+  ctx.moveTo(-12.5, -62);
+  ctx.bezierCurveTo(-14, -80, 14, -80, 12.5, -62);
+  ctx.quadraticCurveTo(6, -71, 0, -69);
+  ctx.quadraticCurveTo(-7, -71, -12.5, -62);
+  ctx.fillStyle = f.haare; ctx.fill(); ctx.strokeStyle = UMRISS; ctx.lineWidth = 1.2; ctx.stroke();
+  if (f.dutt) ei(0, -77, 6, 5, f.haare);
+  ctx.restore();
+}
+
+// grosses Haus, in das alle hineingehen
+function einzug() {
+  flaeche([[545,200],[800,200],[800,BODEN],[545,BODEN]], "#b9775a");
+  flaeche([[520,208],[672,95],[800,190],[800,208]], "#7a3b32");
+  flaeche([[512,206],[672,86],[800,180],[800,196],[672,103],[540,206]], "#ffffff");
+  [[570,225],[735,225]].forEach(([x,y]) => {
+    ctx.fillStyle = "#ffd56b"; ctx.fillRect(x, y, 40, 38);
+    ctx.fillStyle = "#6b4a3a"; ctx.fillRect(x + 18, y, 3, 38); ctx.fillRect(x, y + 17, 40, 3);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(x - 4, y + 38, 48, 5);
+  });
+  ctx.fillStyle = "#ffe29a"; ctx.fillRect(645, 222, 62, BODEN - 222);   // offene Tür, warmes Licht
+  ctx.fillStyle = "#4a2f22"; ctx.fillRect(707, 222, 13, BODEN - 222);
+  bogen(660, 213, 9, 0, 6.3, "#2f6b52", 6);                             // Kranz
+  ei(660, 222, 3, 3, "#d62839");
+
+  FIGUREN.forEach((f, i) => {
+    const x = START_X - i * ABSTAND + einzugFrame * 2.5;
+    if (x < 676) figur(f, x, 0);                                        // drinnen = nicht mehr zu sehen
+  });
+  text("Alle sind da! Ab ins warme Haus ...", 300, 120, 26);
+}
+
+function wohnzimmer() {
+  ctx.fillStyle = "#f3dfc1"; ctx.fillRect(0, 0, 800, BODEN);
+  for (let x = 40; x < 800; x += 80) { ctx.fillStyle = "rgba(150,100,60,0.12)"; ctx.fillRect(x, 0, 30, BODEN); }
+  ctx.fillStyle = "#9a6a43"; ctx.fillRect(0, BODEN, 800, 70);
+  [350, 374].forEach(y => { ctx.fillStyle = "#7d5232"; ctx.fillRect(0, y, 800, 2); });
+  // Fenster mit Nachthimmel
+  ctx.fillStyle = "#6b4a3a"; ctx.fillRect(24, 154, 108, 90);
+  ctx.fillStyle = "#24365c"; ctx.fillRect(30, 160, 96, 78);
+  [[45,175],[70,205],[100,170],[112,222],[52,228],[88,190]].forEach(([x,y]) => ei(x, y, 2, 2, "#ffffff", 0, false));
+  ctx.fillStyle = "#6b4a3a"; ctx.fillRect(76, 160, 4, 78); ctx.fillRect(30, 197, 96, 4);
+  // Christbaum mit Kugeln und Stern
+  tanne(740, BODEN, 190);
+  [[725,290],[755,270],[738,245],[748,215],[718,262],[765,300]].forEach(([x,y], i) =>
+    ei(x, y, 5, 5, ["#d62839","#f4c430","#2a7de1"][i % 3]));
+  ei(740, 147, 8, 8, "#f4c430");
+}
+
+function finale() {
+  const zeit = liedFrame / 60;
+  const zeile = Math.floor(zeit / (12 * SCHLAG));
+  wohnzimmer();
+  FIGUREN.forEach((f, i) => saenger(f, 50 + i * 88, i));
+
+  // Noten fliegen aus den Mündern
+  if (zeile < LIED.length) {
+    ctx.font = "bold 24px serif"; ctx.textAlign = "center";
+    FIGUREN.forEach((f, i) => {
+      for (let n = 0; n < 2; n++) {
+        const p = (zeit * 0.5 + i * 0.37 + n * 0.5) % 1;
+        ctx.fillStyle = "rgba(30,40,90," + (1 - p) + ")";
+        ctx.fillText(n ? "♫" : "♪", 50 + i * 88 + 10 + Math.sin(p * 8 + i) * 9, BODEN - 55 * f.groesse - p * 110);
+      }
+    });
+  }
+
+  text("Gewonnen! Frohe Weihnachten!", 400, 90, 30);
+  if (zeile < LIED.length) text(LIED[zeile], 400, 140, 26);
+  else text("Leertaste = nochmal", 400, 140, 22);
+}
+
+function hinweis() {
+  if (zustand !== "laeuft") return;
+  const t = frame / 60;
+  if (hindernisse.some(h => h.tier === santa && h.x > START_X)) text("Santa kommt! Spring drüber!", 400, 100, 30);
+  if (hindernisse.some(h => h.tier === schlucht && h.x > START_X)) text("Eine Schlucht! Flieg drüber!", 400, 100, 30);
+  if (hindernisse.some(h => h.tier === lawine && h.x > START_X)) text("Lawine! Flieg drüber!", 400, 100, 30);
+  if (t >= FIGUREN[4].ab && t < FIGUREN[4].ab + 4) text("Slalom! Rot: springen, Blau: Taste halten", 400, 100, 28);
+  if (t >= FIGUREN[5].ab && t < FIGUREN[5].ab + 4) text("Zugefrorener See: Schlittschuhe an!", 400, 100, 28);
+  if (t >= FIGUREN[2].ab + 2 && t < FIGUREN[2].ab + 5) text("Ab auf die Ski!", 400, 100, 28);
+  if (t >= FIGUREN[3].ab + 3 && t < FIGUREN[3].ab + 7) text("Raketen an! Tippe, um höher zu fliegen", 400, 100, 26);
+}
+
+function anzeige() {
+  ctx.fillStyle = "#1d2b3a";
+  ctx.textBaseline = "alphabetic";
+  ctx.font = "bold 24px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("Weihnachtsreise", 16, 34);
+  ctx.textAlign = "right";
+  ctx.fillText("Score: " + meter() + " m", 784, 34);
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("Rekord: " + rekord + " m", 784, 58);
+}
+
+function zeichnen() {
+  hintergrund();
+
+  if (zustand === "start") {
+    anzeige();
+    figur(FIGUREN[0], START_X, 0);
+    schneefall();
+    text("Drücke die Leertaste zum Starten", 400, 150, 28);
+    return;
+  }
+
+  if (zustand === "gewonnen") {
+    if (einzugFrame < EINZUG) { einzug(); schneefall(); }
+    else finale();
+    anzeige();
+    return;
+  }
+
+  hindernisse.forEach(h => {
+    ctx.save(); ctx.translate(h.x, bodenY(h.x) - (h.luft || 0)); ctx.rotate(Math.atan(neigung())); h.tier(); ctx.restore();
+  });
+
+  if (aufSchlitten()) {
+    mitSturz(schlittenFahrt);
+  } else {
+    mitlaeufer.forEach((m, i) => { if (m) figur(FIGUREN[i], m.x, hoeheBei(m.x)); });
+    mitSturz(() => figur(FIGUREN[0], START_X, hoehe));
+  }
+  schneefall();
+
+  anzeige();
+  hinweis();
+
+  if (zustand === "ende") {
+    text("Autsch! Du hast " + meter() + " Meter geschafft.", 400, 130, 28);
+    text("Leertaste = weiter mit " + (erreicht() + 1) + (erreicht() ? " Personen" : " Person"), 400, 170, 22);
+    text("R = ganz von vorne", 400, 200, 18);
+  }
+}
+
+// läuft auf jedem Bildschirm gleich schnell (60 Schritte pro Sekunde)
+let zuletzt = performance.now(), rest = 0;
+function schleife(jetzt) {
+  rest += Math.min(jetzt - zuletzt, 100);
+  zuletzt = jetzt;
+  while (rest >= 1000 / 60) {
+    if (zustand === "laeuft") update();
+    if (zustand === "sturz" && ++sturzFrame >= STURZ) {
+      zustand = "ende";
+      endeZeit = Date.now();
+    }
+    if (zustand === "gewonnen") {
+      if (einzugFrame < EINZUG) {
+        frame++; einzugFrame++;
+        if (einzugFrame === EINZUG) musikStarten();
+      } else liedFrame++;
+    }
+    rest -= 1000 / 60;
+  }
+  zeichnen();
+  requestAnimationFrame(schleife);
+}
+requestAnimationFrame(schleife);
+</script>
+</body>
+</html>
