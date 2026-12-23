@@ -66,6 +66,7 @@ function speichern() {
 
 function neuStarten() {
   frame = 0; hoehe = 0; v = 0; rutsch = 0; rutschV = 0;
+  blitze = []; schussGetan = [false, false, false];
   weg = 0; tempo = START_TEMPO;
   verlauf = [];
   hindernisse = [];
@@ -250,9 +251,18 @@ function eissee() {
 
 // ----- Schneekönigin mit Zauberstab (eigene Figur) -----
 let rutsch = 0, rutschV = 0;     // Rutschen auf dem Eis
+let blitze = [];                 // Eisblitze von oben
+const SCHUSS_ZEITEN = [2.5, 5.5, 8.5];   // Sekunden nach Beginn des Eissees: genau 3 Schüsse
+let schussGetan = [false, false, false];
+
+function ladeBlitz() {                   // Stab leuchtet kurz vor dem Schuss
+  if (abschnitt() !== "see") return false;
+  const t = frame / 60 - FIGUREN[5].ab;
+  return SCHUSS_ZEITEN.some((z, i) => !schussGetan[i] && z - t < 0.45);
+}
 
 function schneekoenigin() {                 // schaut nach links, dem Spieler entgegen
-  const blitz = performance.now() % 900 < 160;
+  const blitz = ladeBlitz();
   ctx.scale(1.15, 1.15);
   form([[-18,-60],[-26,-20],[-14,-2],[24,-2],[28,-20],[20,-60]], "#4b3f8f");              // Umhang
   form([[-14,-64],[14,-64],[22,-22],[28,-2],[-28,-2],[-22,-22]], "#e9f4ff");              // Kleid
@@ -321,7 +331,7 @@ function santa() {
 
 function zufallsHindernis() {
   if (false) return Math.random() < 0.5 ? torSpringen : torDucken;
-  if (abschnitt() === "see") return schneekoenigin;
+
   const z = Math.random();
   if (z < 0.2) return schneehaufen;
   if (z < 0.4) return loch;
@@ -376,11 +386,16 @@ function update() {
   }
   lawineDa = true;   // Lawine ist abgeschafft
   if (frame / 60 < letzte && !platzFuerLawine && --naechstes <= 0) {
+    // kurz vor und nach einem Eisblitz kommt kein Bodenhindernis (sonst unfair)
+    const tSee = frame / 60 - FIGUREN[5].ab;
+    if (abschnitt() === "see" && SCHUSS_ZEITEN.some(z => tSee > z - 1.7 && tSee < z + 0.6)) { naechstes = 8; }
+    else {
     if (flugModus && Math.random() < 0.55) hindernisse.push({ x:850, tier:vogel, luft:90 + Math.random() * 100 });
     else hindernisse.push({ x:850, tier:zufallsHindernis() });
     // auf dem See kommen viel mehr Hindernisse
     naechstes = frame / 60 < FIGUREN[1].ab ? 46 + Math.floor(Math.random() * 16)
-      : abschnitt() === "see" ? 70 + Math.floor(Math.random() * 30) : 65 + Math.floor(Math.random() * 45);
+      : abschnitt() === "see" ? 60 + Math.floor(Math.random() * 30) : 65 + Math.floor(Math.random() * 45);
+    }
   }
   // wenn alle da sind: einmal Santa mit Rentieren
   if (!santaDa && frame / 60 >= letzte + 2 && hindernisse.length === 0) {
@@ -399,7 +414,22 @@ function update() {
 
   // Zusammenstoss (nur der erste Junge zählt)
   // ins Loch fällt man nur, wenn man (fast) am Boden ist
-  const treffer = hindernisse.find(h => h.tier === eisstrahl
+  // Königin schießt von oben (3 Schüsse)
+  SCHUSS_ZEITEN.forEach((z, i) => {
+    if (!schussGetan[i] && frame / 60 - FIGUREN[5].ab >= z) {
+      schussGetan[i] = true;
+      if (abschnitt() === "see") {
+        const sx = 657, sy = 100, ziel_y = BODEN - 35;
+        const d = Math.hypot(px - sx, ziel_y - sy);
+        blitze.push({ x:sx, y:sy, vx:(px - sx) / d * 10, vy:(ziel_y - sy) / d * 10 });
+      }
+    }
+  });
+  blitze.forEach(b => { b.x += b.vx; b.y += b.vy; });
+  blitze = blitze.filter(b => b.y < BODEN + 12 && b.x > -60);
+  const blitzTreffer = blitze.some(b => Math.hypot(b.x - px, b.y - (BODEN - hoehe - 35)) < 34);
+
+  const treffer = blitzTreffer ? { tier:eisstrahl, x:px } : hindernisse.find(h => h.tier === eisstrahl
     ? Math.abs(h.x - px) < 34 && hoehe < 36
     : h.tier === schneekoenigin
     ? Math.abs(h.x - px) < 24 && hoehe < 66
@@ -1051,7 +1081,7 @@ function hinweis() {
   if (hindernisse.some(h => h.tier === schluchtGross && h.x - 430 < START_X + 400 && h.x + 430 > START_X)) text("Riesige Schlucht! Halte dich oben!", 400, 100, 30);
   else if (hindernisse.some(h => h.tier === schlucht && h.x > START_X)) text("Eine Schlucht! Flieg drüber!", 400, 100, 30);
   if (hindernisse.some(h => h.tier === lawine && h.x > START_X)) text("Lawine! Flieg drüber!", 400, 100, 30);
-  if (t >= FIGUREN[5].ab && t < FIGUREN[5].ab + 4) text("Eissee! Schneekönigin: spring über die Eisstrahlen!", 400, 100, 26);
+  if (t >= FIGUREN[5].ab && t < FIGUREN[5].ab + 4) text("Eissee! Die Frostkönigin schießt von oben: spring!", 400, 100, 26);
   if (t >= FIGUREN[2].ab + 2 && t < FIGUREN[2].ab + 5) text("Ab auf die Ski!", 400, 100, 28);
   if (t >= FIGUREN[3].ab + 3 && t < FIGUREN[3].ab + 7) text("Raketen an! Tippe, um höher zu fliegen", 400, 100, 26);
 }
@@ -1085,6 +1115,21 @@ function zeichnen() {
     anzeige();
     return;
   }
+
+  if (abschnitt() === "see") {                         // die Königin fliegt oben rechts mit
+    const qy = 205 + Math.sin(performance.now() / 380) * 9;
+    ctx.save(); ctx.translate(705, qy); schneekoenigin(); ctx.restore();
+    ei(700, qy + 8, 34, 7, "rgba(190,235,255,0.55)", 0, false);          // Frostwolke unter ihr
+    ei(676, qy + 11, 18, 5, "rgba(255,255,255,0.7)", 0, false);
+  }
+  blitze.forEach(b => {
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(Math.atan2(b.vy, b.vx));
+    ctx.globalAlpha = 0.35; ei(0, 0, 46, 13, "#9fe3ff", 0, false); ctx.globalAlpha = 1;
+    ei(-34, 0, 26, 4, "rgba(190,235,255,0.6)", 0, false);
+    form([[-30,0],[-10,-8],[16,-5],[34,0],[16,5],[-10,8]], "#8fdcff");
+    form([[-14,0],[10,-3],[28,0],[10,3]], "#ffffff");
+    ctx.restore();
+  });
 
   hindernisse.forEach(h => {
     ctx.save(); ctx.translate(h.x, bodenY(h.x) - (h.luft || 0)); ctx.rotate(Math.atan(neigung())); h.tier(); ctx.restore();
