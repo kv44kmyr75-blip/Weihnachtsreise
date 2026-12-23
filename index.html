@@ -65,7 +65,7 @@ function speichern() {
 }
 
 function neuStarten() {
-  frame = 0; hoehe = 0; v = 0;
+  frame = 0; hoehe = 0; v = 0; rutsch = 0; rutschV = 0;
   weg = 0; tempo = START_TEMPO;
   verlauf = [];
   hindernisse = [];
@@ -74,6 +74,7 @@ function neuStarten() {
   zustand = "laeuft";
   santaDa = false;
   schluchtDa = false;
+  schlucht2Da = false;
   lawineDa = false;
   flugModus = false;
   doppelt = false;
@@ -97,6 +98,7 @@ function weiter() {
   }
   for (let i = 1; i <= k; i++) mitlaeufer[i] = { x: START_X - i * ABSTAND };
   schluchtDa = frame / 60 >= FIGUREN[3].ab + SCHLUCHT_NACH;
+  schlucht2Da = frame / 60 >= FIGUREN[3].ab + SCHLUCHT2_NACH;
   lawineDa = frame / 60 >= FIGUREN[3].ab + LAWINE_NACH;
   naechstes = 110;                        // kurze Verschnaufpause
 }
@@ -214,14 +216,17 @@ function duckt() { return tasteGedrueckt && hoehe === 0 && naechstesTorUnten(); 
 // ----- Lawine während des Fluges -----
 const SCHLUCHT_NACH = 6;   // Sekunden, nachdem die vierte Person da ist
 const LAWINE_NACH = 11;
-let schluchtDa = false;
+let schluchtDa = false, schlucht2Da = false;
+const SCHLUCHT2_NACH = 10;
 
-function schlucht() {
-  flaeche([[-125,-1],[125,-1],[112,70],[-112,70]], verlaufFarbe(0, 70, "#5d7196", "#141c30"));
-  flaeche([[-125,-1],[-104,14],[-116,30],[-100,52],[-112,70]], "#8697b8");
-  flaeche([[125,-1],[106,18],[117,36],[101,56],[112,70]], "#8697b8");
-  ei(-128, 0, 12, 4, "#ffffff", 0, false); ei(128, 0, 12, 4, "#ffffff", 0, false);
+function zeichneSchlucht(w) {
+  flaeche([[-w,-1],[w,-1],[w-13,70],[-w+13,70]], verlaufFarbe(0, 70, "#5d7196", "#141c30"));
+  flaeche([[-w,-1],[-w+21,14],[-w+9,30],[-w+25,52],[-w+13,70]], "#8697b8");
+  flaeche([[w,-1],[w-19,18],[w-8,36],[w-24,56],[w-13,70]], "#8697b8");
+  ei(-w - 3, 0, 12, 4, "#ffffff", 0, false); ei(w + 3, 0, 12, 4, "#ffffff", 0, false);
 }
+function schlucht() { zeichneSchlucht(125); }
+function schluchtGross() { zeichneSchlucht(430); }   // sehr lang: lange fliegen!
 let lawineDa = false;
 
 function lawine() {
@@ -233,18 +238,48 @@ function lawine() {
 
 // zugefrorener See mit Pinguinen am Ufer
 function eissee() {
-  ctx.fillStyle = verlaufFarbe(BODEN - 14, 400, "#d6f0fb", "#7fbbe0");
-  ctx.fillRect(0, BODEN - 14, 800, 84);
+  ctx.fillStyle = verlaufFarbe(BODEN, 400, "#cfe6f5", "#6fa9d3");   // Eis nur als Boden
+  ctx.fillRect(0, BODEN, 800, 70);
   ebene(400, 1, () => {
     [[20,345,60],[150,372,90],[280,355,45],[330,390,60]].forEach(([x,y,b]) => {
-      ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.fillRect(x, y, b, 2);
+      ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillRect(x, y, b, 2);
     });
   });
-  ebene(800, 0.6, () => {
-    [[90,0.55],[520,0.45]].forEach(([x,g]) => {
-      ctx.save(); ctx.translate(x, BODEN - 14); ctx.scale(g, g); TIERE[3](); ctx.restore();
-    });
+  ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.fillRect(0, BODEN, 800, 3);   // glänzende Kante
+}
+
+// ----- Schneekönigin mit Zauberstab (eigene Figur) -----
+let rutsch = 0, rutschV = 0;     // Rutschen auf dem Eis
+
+function schneekoenigin() {                 // schaut nach links, dem Spieler entgegen
+  const blitz = performance.now() % 900 < 160;
+  ctx.scale(1.15, 1.15);
+  form([[-18,-60],[-26,-20],[-14,-2],[24,-2],[28,-20],[20,-60]], "#4b3f8f");              // Umhang
+  form([[-14,-64],[14,-64],[22,-22],[28,-2],[-28,-2],[-22,-22]], "#e9f4ff");              // Kleid
+  form([[-9,-64],[9,-64],[6,-44],[-6,-44]], "#9fd3f2");
+  [[-12,-14],[0,-24],[11,-12],[-3,-8],[14,-30]].forEach(([x,y]) => {                      // Eiskristalle
+    bogen(x, y, 3, 0, 6.3, "#7cc0ea", 1.2); ctx.beginPath(); ctx.moveTo(x-4,y); ctx.lineTo(x+4,y); ctx.stroke();
   });
+  ei(-2, -72, 14, 16, "#d9ecf8");                                                          // Haar (offen, silbrig)
+  form([[-14,-70],[-18,-46],[-9,-52]], "#d9ecf8");
+  ei(0, -70, 9, 10, "#f6d9c4");
+  ei(-3.5, -72, 1.8, 2.4, "#ffffff"); ei(-3.8, -72, 1, 1.4, "#2b6aa8", 0, false);          // Auge
+  bogen(-3, -66, 3.2, 0.3, 2.4, "#a8324a", 1.3);
+  form([[-10,-79],[-8,-92],[-4,-82],[0,-96],[4,-82],[8,-92],[10,-79]], "#7ed3ff");        // Kristallkrone
+  ei(0, -80, 10, 2.4, "#bfe8ff");
+  glied(-8, -54, -24, -52, -38, -56, 4.5, "#e9f4ff");                                      // Arm mit Stab
+  ei(-38, -56, 3, 3, "#f6d9c4");
+  glied(-38, -40, -40, -60, -42, -88, 2, "#b78a4a");                                       // Zauberstab
+  ei(-42, -91, 5, 5, blitz ? "#ffffff" : "#8fdcff");
+  if (blitz) { for (let i = 0; i < 8; i++) { const w = i * 0.785; ctx.strokeStyle = "#bff0ff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-42 + Math.cos(w)*6, -91 + Math.sin(w)*6); ctx.lineTo(-42 + Math.cos(w)*14, -91 + Math.sin(w)*14); ctx.stroke(); } }
+}
+
+// Eisstrahl aus dem Zauberstab, fliegt flach dahin
+function eisstrahl() {
+  ctx.globalAlpha = 0.35; ei(40, -20, 70, 14, "#9fe3ff", 0, false); ctx.globalAlpha = 1;
+  form([[-24,-20],[6,-27],[22,-24],[44,-30],[66,-22],[44,-16],[22,-14],[6,-12]], "#8fdcff");
+  form([[-10,-20],[20,-23],[48,-21],[24,-18]], "#ffffff");
+  [[8,-26],[30,-30],[52,-26]].forEach(([x,y]) => form([[x,y],[x+4,y-9],[x+8,y]], "#bff0ff"));
 }
 
 // ----- Santa kommt entgegen (letzte Person) -----
@@ -286,7 +321,7 @@ function santa() {
 
 function zufallsHindernis() {
   if (abschnitt() === "tore") return Math.random() < 0.5 ? torSpringen : torDucken;
-  if (abschnitt() === "see") return TIERE[3];          // Pinguine
+  if (abschnitt() === "see") return schneekoenigin;
   const z = Math.random();
   if (z < 0.2) return schneehaufen;
   if (z < 0.4) return loch;
@@ -303,7 +338,14 @@ function update() {
   if (flugZeit()) flugModus = true;
   hoehe += v;
   if (hoehe > 0) v -= flugModus ? FLUG_SCHWERE : SCHWERKRAFT;
+  const warLuft = hoehe > 0;
   if (hoehe <= 0) { hoehe = 0; v = 0; }
+  if (abschnitt() === "see") {
+    if (warLuft && hoehe === 0) rutschV += 2.6;                     // Landung: ins Rutschen kommen
+    rutschV -= rutsch * 0.012; rutschV *= 0.965; rutsch += rutschV;
+    rutsch = Math.max(-34, Math.min(34, rutsch));
+  } else { rutsch *= 0.9; rutschV = 0; }
+  const px = START_X + rutsch;
   if (hoehe > MAX_HOEHE) { hoehe = MAX_HOEHE; v = 0; }
   if (flugModus && !flugZeit() && hoehe === 0) flugModus = false;   // gelandet
   verlauf.push({ weg:weg, hoehe:hoehe });
@@ -323,10 +365,14 @@ function update() {
   const letzte = FIGUREN[FIGUREN.length - 1].ab;       // danach keine Hindernisse mehr
   const lawinenZeit = FIGUREN[3].ab + LAWINE_NACH;
   const schluchtZeit = FIGUREN[3].ab + SCHLUCHT_NACH;
-  const platzFuerLawine = frame / 60 > schluchtZeit - 3 && frame / 60 < lawinenZeit + 4;   // Platz für beides
+  const platzFuerLawine = frame / 60 > schluchtZeit - 3 && frame / 60 < FIGUREN[3].ab + SCHLUCHT2_NACH + 5;   // Platz für beides
   if (!schluchtDa && frame / 60 >= schluchtZeit) {
     schluchtDa = true;
     hindernisse.push({ x:980, tier:schlucht });
+  }
+  if (!schlucht2Da && frame / 60 >= FIGUREN[3].ab + SCHLUCHT2_NACH) {
+    schlucht2Da = true;
+    hindernisse.push({ x:1200, tier:schluchtGross });
   }
   lawineDa = true;   // Lawine ist abgeschafft
   if (frame / 60 < letzte && !platzFuerLawine && --naechstes <= 0) {
@@ -334,19 +380,32 @@ function update() {
     else hindernisse.push({ x:850, tier:zufallsHindernis() });
     // auf dem See kommen viel mehr Hindernisse
     naechstes = frame / 60 < FIGUREN[1].ab ? 46 + Math.floor(Math.random() * 16)
-      : abschnitt() === "see" ? 46 + Math.floor(Math.random() * 16) : 65 + Math.floor(Math.random() * 45);
+      : abschnitt() === "see" ? 70 + Math.floor(Math.random() * 30) : 65 + Math.floor(Math.random() * 45);
   }
   // wenn alle da sind: einmal Santa mit Rentieren
   if (!santaDa && frame / 60 >= letzte + 2 && hindernisse.length === 0) {
     santaDa = true;
     hindernisse.push({ x:900, tier:santa });
   }
-  hindernisse.forEach(h => h.x -= tempo + (TIERE.includes(h.tier) ? 1.2 : 0));  // Tiere laufen selbst
-  hindernisse = hindernisse.filter(h => h.x > (h.tier === santa || h.tier === lawine || h.tier === schlucht ? -140 : -60));
+  // Schneekönigin schießt, sobald sie näher kommt
+  hindernisse.forEach(h => {
+    if (h.tier === schneekoenigin && !h.geschossen && h.x < START_X + 290) {
+      h.geschossen = true;
+      hindernisse.push({ x:h.x - 45, tier:eisstrahl, extra:7 });
+    }
+  });
+  hindernisse.forEach(h => h.x -= tempo + (h.extra || 0) + (TIERE.includes(h.tier) ? 1.2 : 0));  // Tiere laufen selbst
+  hindernisse = hindernisse.filter(h => h.x > (h.tier === santa || h.tier === lawine || h.tier === schlucht || h.tier === schluchtGross ? -460 : -60));
 
   // Zusammenstoss (nur der erste Junge zählt)
   // ins Loch fällt man nur, wenn man (fast) am Boden ist
-  const treffer = hindernisse.find(h => h.tier === schlucht
+  const treffer = hindernisse.find(h => h.tier === eisstrahl
+    ? Math.abs(h.x - px) < 34 && hoehe < 36
+    : h.tier === schneekoenigin
+    ? Math.abs(h.x - px) < 24 && hoehe < 66
+    : h.tier === schluchtGross
+    ? Math.abs(h.x - START_X) < 420 && hoehe < 8
+    : h.tier === schlucht
     ? Math.abs(h.x - START_X) < 115 && hoehe < 8
     : h.tier === torDucken
     ? Math.abs(h.x - START_X) < 22 && !duckt() && hoehe < 240
@@ -360,8 +419,8 @@ function update() {
   if (treffer) {
     zustand = "sturz";
     sturzFrame = 0;
-    sturzArt = treffer.tier === loch || treffer.tier === schlucht ? "fallen" : "kippen";
-    sturzX = treffer.tier === schlucht ? START_X : treffer.x;
+    sturzArt = treffer.tier === loch || treffer.tier === schlucht || treffer.tier === schluchtGross ? "fallen" : "kippen";
+    sturzX = treffer.tier === schlucht || treffer.tier === schluchtGross ? START_X : treffer.x;
     speichern();
     return;
   }
@@ -738,17 +797,17 @@ function schlittenFahrt() {
 function mitSturz(malen) {
   if (zustand !== "sturz" && zustand !== "ende") return malen();
   const p = Math.min(1, sturzFrame / STURZ);
-  const boden = bodenY(START_X);
+  const boden = bodenY((START_X + rutsch));
   ctx.save();
   if (sturzArt === "fallen") {
     ctx.beginPath(); ctx.rect(0, 0, 800, boden + 8); ctx.clip();   // unter dem Boden unsichtbar
-    ctx.translate((sturzX - START_X) * Math.min(1, p * 3), p * p * 190);
+    ctx.translate((sturzX - (START_X + rutsch)) * Math.min(1, p * 3), p * p * 190);
     malen();
   } else {
     const k = Math.min(1, p * 1.8);
-    ctx.translate(START_X - 8, boden);
+    ctx.translate((START_X + rutsch) - 8, boden);
     ctx.rotate(-k * k * 1.5);                                      // fällt nach hinten um
-    ctx.translate(-(START_X - 8), -boden + hoehe * k);
+    ctx.translate(-((START_X + rutsch) - 8), -boden + hoehe * k);
     malen();
   }
   ctx.restore();
@@ -756,7 +815,7 @@ function mitSturz(malen) {
     ctx.font = "bold 22px serif"; ctx.textAlign = "center"; ctx.fillStyle = "#e0a800";
     for (let i = 0; i < 3; i++) {
       const w = performance.now() / 250 + i * 2.1;
-      ctx.fillText("★", START_X - 62 + Math.cos(w) * 22, boden - 32 + Math.sin(w) * 8);
+      ctx.fillText("★", (START_X + rutsch) - 62 + Math.cos(w) * 22, boden - 32 + Math.sin(w) * 8);
     }
   }
 }
@@ -989,10 +1048,11 @@ function hinweis() {
   if (zustand !== "laeuft") return;
   const t = frame / 60;
   if (hindernisse.some(h => h.tier === santa && h.x > START_X)) text("Santa kommt! Spring drüber!", 400, 100, 30);
-  if (hindernisse.some(h => h.tier === schlucht && h.x > START_X)) text("Eine Schlucht! Flieg drüber!", 400, 100, 30);
+  if (hindernisse.some(h => h.tier === schluchtGross && h.x - 430 < START_X + 400 && h.x + 430 > START_X)) text("Riesige Schlucht! Halte dich oben!", 400, 100, 30);
+  else if (hindernisse.some(h => h.tier === schlucht && h.x > START_X)) text("Eine Schlucht! Flieg drüber!", 400, 100, 30);
   if (hindernisse.some(h => h.tier === lawine && h.x > START_X)) text("Lawine! Flieg drüber!", 400, 100, 30);
   if (t >= FIGUREN[4].ab && t < FIGUREN[4].ab + 4) text("Slalom! Rot: springen, Blau: Taste halten", 400, 100, 28);
-  if (t >= FIGUREN[5].ab && t < FIGUREN[5].ab + 4) text("Zugefrorener See: Schlittschuhe an!", 400, 100, 28);
+  if (t >= FIGUREN[5].ab && t < FIGUREN[5].ab + 4) text("Eissee! Schneekönigin: spring über die Eisstrahlen!", 400, 100, 26);
   if (t >= FIGUREN[2].ab + 2 && t < FIGUREN[2].ab + 5) text("Ab auf die Ski!", 400, 100, 28);
   if (t >= FIGUREN[3].ab + 3 && t < FIGUREN[3].ab + 7) text("Raketen an! Tippe, um höher zu fliegen", 400, 100, 26);
 }
@@ -1035,7 +1095,7 @@ function zeichnen() {
     mitSturz(schlittenFahrt);
   } else {
     mitlaeufer.forEach((m, i) => { if (m) figur(FIGUREN[i], m.x, hoeheBei(m.x)); });
-    mitSturz(() => figur(FIGUREN[0], START_X, hoehe));
+    mitSturz(() => figur(FIGUREN[0], START_X + rutsch, hoehe));
   }
   schneefall();
 
