@@ -573,7 +573,8 @@ function update() {
   if (mitlaeufer[i] && mitlaeufer[i].x >= START_X - i * ABSTAND && santaDa && hindernisse.length === 0 && hoehe === 0) {
     zustand = "gewonnen";
     endeZeit = Date.now() + 8000;
-    speichern();
+    rekord = 0;                                              // Haus erreicht: Rekord beginnt von vorn
+    try { localStorage.setItem("weihnachtsreise-rekord", 0); } catch (e) {}
   }
 }
 
