@@ -4,17 +4,70 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Weihnachtsreise</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@700;900&display=swap" rel="stylesheet">
 <style>
-  body { margin:0; background:#1d2b3a; color:#fff; font-family:sans-serif; text-align:center; }
+  body { margin:0; background:#1d2b3a; color:#fff; font-family:Unbounded,"Arial Black",Impact,sans-serif; font-weight:700; text-align:center; }
+  h1 { font-size:26px; font-weight:900; margin:34px 0 0; color:#ff4d5e; -webkit-text-stroke:2px #fff; paint-order:stroke fill; text-shadow:3px 3px 0 #1f9d4a; }
+  p { font-size:11px; line-height:1.8; margin-top:34px; padding:0 12px; color:#d9ddff; }
+  #lichter { position:fixed; left:0; top:0; width:100vw; height:100vh; max-width:none; margin:0; background:transparent; pointer-events:none; z-index:10; }
   canvas { width:100%; max-width:800px; background:#9fc0e8; touch-action:none; display:block; margin:12px auto; }
 </style>
 </head>
 <body>
+<canvas id="lichter"></canvas>
 <h1>Weihnachtsreise</h1>
 <canvas id="spiel" width="800" height="400"></canvas>
-<p>Springen und Fliegen: Leertaste antippen (zweimal = höher).</p>
+<p>Springen und Fliegen: Leertaste oder Tippen (max. 2 Sprünge)</p>
 
 <script>
+// ---------- Lichterkette um den Seitenrand ----------
+(function () {
+  const lc = document.getElementById("lichter"), c = lc.getContext("2d");
+  const FARBEN = ["#ff3b4e", "#ffd23f", "#3ddc84", "#4aa8ff", "#ff7ad9", "#ffffff"];
+  let B = 0, H = 0;
+  function gross() {
+    const d = window.devicePixelRatio || 1;
+    B = window.innerWidth; H = window.innerHeight;
+    lc.width = B * d; lc.height = H * d; c.setTransform(d, 0, 0, d, 0, 0);
+  }
+  gross(); window.addEventListener("resize", gross);
+  function birne(x, y, i, t) {
+    const an = 0.55 + 0.45 * Math.sin(t * 2.2 + i * 1.7), f = FARBEN[i % FARBEN.length];
+    c.globalAlpha = 0.18 * an; c.fillStyle = f; c.beginPath(); c.arc(x, y + 5, 11, 0, 6.3); c.fill();   // Schein
+    c.globalAlpha = 0.5 + 0.5 * an; c.beginPath(); c.ellipse(x, y + 5, 3.6, 5.2, 0, 0, 6.3); c.fill();
+    c.globalAlpha = 1; c.fillStyle = "#2b2f3a"; c.fillRect(x - 2, y - 1, 4, 3);                        // Fassung
+  }
+  // Kette von (x0,y0) nach (x1,y1), hängt in Bögen durch
+  function kette(x0, y0, x1, y1, bogen, abstand, start, t) {
+    const L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.round(L / abstand));
+    const nx = -(y1 - y0) / L, ny = (x1 - x0) / L;
+    c.strokeStyle = "#1b2a1f"; c.lineWidth = 2; c.beginPath();
+    const pts = [];
+    for (let k = 0; k <= n * 8; k++) {
+      const u = k / (n * 8), seg = (u * n) % 1, h = Math.sin(Math.PI * seg) * bogen;
+      const px = x0 + (x1 - x0) * u + nx * h, py = y0 + (y1 - y0) * u + ny * h;
+      pts.push([px, py, k % 8 === 4 ? Math.round(u * n - 0.5) : -1]);
+      k ? c.lineTo(px, py) : c.moveTo(px, py);
+    }
+    c.stroke();
+    pts.forEach(q => { if (q[2] >= 0) birne(q[0], q[1], q[2] + start, t); });
+  }
+  function malen() {
+    const t = performance.now() / 1000;
+    c.clearRect(0, 0, B, H);
+    const r = 6;
+    kette(0, r, B, r, 9, 46, 0, t);                  // oben
+    kette(r, 0, r, H, 9, 46, 3, t);                  // links
+    kette(B - r, 0, B - r, H, -9, 46, 5, t);         // rechts
+    const g = document.getElementById("spiel").getBoundingClientRect();       // unten: direkt am Spielrand
+    kette(g.left, g.bottom + 8, g.right, g.bottom + 8, 10, 46, 2, t);
+    requestAnimationFrame(malen);
+  }
+  malen();
+})();
+
 const canvas = document.getElementById("spiel");
 const ctx = canvas.getContext("2d");
 
@@ -87,6 +140,7 @@ function neuStarten() {
   sprungZaehler = 0; bodenFrames = 0; serie = 0;
   liedFrame = 0;
   feierLoops = 0;
+  ausgeblendet = false;
   einzugFrame = 0;
 }
 
@@ -124,7 +178,7 @@ function springen() {
       sprungZaehler++;
     }
   } else if (zustand !== "sturz" && Date.now() - endeZeit > 600
-             && !(zustand === "gewonnen" && liedFrame / 60 < SINGEN_ENDE + FEIER_TANZ)) {
+             && !(zustand === "gewonnen" && liedFrame / 60 < SINGEN_ENDE + F_NOCHMAL)) {
     musikStoppen();
     if (zustand === "ende") { vorneTausch = !vorneTausch; weiter(); }     // nach einem Sturz
     else neuStarten();                    // Start oder nach dem Sieg
@@ -168,7 +222,7 @@ const SCHUB = 6.5;         // so stark hebt ein Tipp beim Fliegen
 const FLUG_SCHWERE = 0.3;  // so schnell sinkt man wieder
 const MAX_HOEHE = 170;
 let flugModus = false;
-const MAX_SPRUENGE = 3;  // so oft darf man hintereinander springen
+const MAX_SPRUENGE = 2;  // so oft darf man hintereinander springen
 const ERHOLUNG = 30;     // Bilder am Boden, bis die Sprünge wieder aufgeladen sind
 let sprungZaehler = 0, bodenFrames = 0, serie = 0;
 
@@ -443,7 +497,7 @@ function update() {
     naechstes = frame / 60 < FIGUREN[1].ab ? 46 + Math.floor(Math.random() * 16)
       : abschnitt() === "see" ? 60 + Math.floor(Math.random() * 30) : 65 + Math.floor(Math.random() * 45);
     // nach 3 Hindernissen in Folge eine Pause, damit die 3 Sprünge wieder aufladen können
-    if (!flugModus && ++serie >= 3) { serie = 0; naechstes += ERHOLUNG + 12; }
+    if (!flugModus && ++serie >= MAX_SPRUENGE) { serie = 0; naechstes += ERHOLUNG + 12; }
     }
   }
   // wenn alle da sind: einmal Santa mit Rentieren
@@ -572,9 +626,9 @@ function namensschild(i, x, h, gr) {
   const name = NAMEN[FIGUREN.indexOf(rolle(i))];
   const y = Math.max(16, bodenY(x) - h - 84 * f.groesse * gr - 6);
   ctx.save();
-  ctx.font = "600 12px sans-serif"; ctx.textAlign = "center";
-  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.strokeText(name, x, y);
-  ctx.fillStyle = "rgba(29,43,58,0.62)"; ctx.fillText(name, x, y);
+  ctx.font = schrift(10, 700); ctx.textAlign = "center";
+  ctx.lineJoin = "round"; ctx.lineWidth = 4; ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.strokeText(name, x, y);
+  ctx.fillStyle = "rgba(20,110,50,0.92)"; ctx.fillText(name, x, y);
   ctx.restore();
 }
 
@@ -981,12 +1035,19 @@ function schneehaufen() {
   [[-15,-8],[5,-12],[17,-6]].forEach(([x,y]) => ei(x, y, 2, 1.4, "#ffffff", 0, false));
 }
 
+const PIXEL = '900 1em Unbounded, "Arial Black", Impact, sans-serif';   // Y2K-Look: breit, dick, rund
+const BLAU = "#1d2b3a", ROSA = "#ff4d5e", GRUEN = "#3ddc6a";   // Rand dunkel, Schrift rot/grün
+function schrift(px, w) { return (w || 900) + " " + px + "px Unbounded, 'Arial Black', Impact, sans-serif"; }
+function pixelText(t, x, y, fuellung) {   // dicker blauer Rand wie im Y2K-Logo, lesbar auf Schnee
+  ctx.lineJoin = "round"; ctx.lineWidth = 9; ctx.strokeStyle = "#ffffff"; ctx.strokeText(t, x, y);
+  ctx.lineWidth = 5; ctx.strokeStyle = BLAU; ctx.strokeText(t, x, y);
+  ctx.fillStyle = fuellung || "#ffffff"; ctx.fillText(t, x, y);
+}
 function text(t, x, y, groesse) {
-  ctx.fillStyle = "#1d2b3a";
-  ctx.font = "bold " + groesse + "px sans-serif";
+  ctx.font = schrift(Math.max(11, Math.round(groesse * 0.55)));
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
-  ctx.fillText(t, x, y);
+  pixelText(t, x, y, "#ffffff");
 }
 
 // ---------- Finale: Stille Nacht (Mohr / Gruber, 1818) ----------
@@ -1036,7 +1097,6 @@ function zupfen(gain, hz, t, laenge) {
 
 function gitarrenspur(gain, t0) {
   AKKORDE.forEach((akkord, takt) => {
-    if (takt < 8) return;
     const tb = t0 + takt * 3 * SCHLAG;
     zupfen(gain, BAESSE[akkord], tb, 0.9);
     [1, 1.5, 2, 2.5].forEach((b, k) => zupfen(gain, ARPEGGIO[akkord][k % 3], tb + b * SCHLAG, 0.6));
@@ -1071,9 +1131,11 @@ function musikStoppen() {
 }
 
 // Figur von vorne, singend
-const SINGEN_ENDE = LIED.length * 12 * SCHLAG;   // Sekunden, bis das Lied zu Ende ist
-const FEIER_PAKETE = 5;                          // nach so vielen Sekunden: Geschenke
-const FEIER_TANZ = 12;                           // nach so vielen Sekunden: Tanzen
+const SINGZEILEN = 2;                            // es werden nur 2 Zeilen gesungen
+const SINGEN_ENDE = SINGZEILEN * 12 * SCHLAG;    // Sekunden bis zum Ende des Gesangs
+// Zeitplan der Feier, in Sekunden nach dem Gesang
+const F_UMARM = 6, F_TANZ = 12, F_VORNE = 19, F_KLATSCH = 22, F_KREIS = 25, F_SCHWARZ = 28.5, F_NOCHMAL = 30;
+let hudAus = false, ausgeblendet = false;
 
 // Gitarre vor dem Körper (Hals zeigt nach oben links)
 function gitarreZeichnen() {
@@ -1094,10 +1156,11 @@ function saenger(f, x, i, pose) {
   const wippen = singt ? Math.sin(liedFrame / 25 + i) * 2 : 0;
   const haut = "#f6c7a1";
   ctx.save();
-  ctx.translate(x, BODEN);
-  ei(0, 2, 18, 4, "rgba(0,0,0,0.18)", 0, false);
+  const sg = pose.sk || 1;
+  ctx.translate(x, BODEN + (pose.dy || 0));
+  ei(0, 2, 18 * sg, 4 * sg, "rgba(0,0,0,0.18)", 0, false);
   ctx.translate(0, -(pose.hop || 0));
-  ctx.scale(f.groesse, f.groesse);
+  ctx.scale(f.groesse * sg, f.groesse * sg);
   [-5, 5].forEach(b => {
     glied(b, -22, b, -12, b, -3, 6, f.rock ? haut : "#2f4368");
     ei(b * 1.2, -1, 5.5, 3.2, "#5b3a29");
@@ -1114,6 +1177,11 @@ function saenger(f, x, i, pose) {
       const strum = Math.sin(liedFrame / 5) * 4;
       if (v < 0) { glied(-8, -43, -18, -40, -24, -44, 5, f.shirt); ei(-24, -44, 3, 3, haut); }
       else { glied(8, -43, 13, -36, 6.4, -27.6 + strum, 5, f.shirt); ei(6.4, -27.6 + strum, 3, 3, haut); }
+    } else if (pose.arme === "klatsch") {                        // High Five: ein Arm hoch zur Mitte
+      if (v === pose.d) {
+        const hx = pose.d * (28 + (1 - pose.ap) * 14);
+        glied(v * 8, -43, v * 18, pose.hy + 12, hx, pose.hy, 5, f.shirt); ei(hx, pose.hy - 1, 3.6, 3.6, haut);
+      } else { glied(v * 8, -43, v * 15, -35, v * 10, -28, 5, f.shirt); ei(v * 10, -28, 3, 3, haut); }
     } else if (pose.arme === "umarmen") {                       // beide Arme um den Partner
       const d = pose.d, h = v === d ? -41 : -33;
       glied(v * 8, -43, d * 18, h - 4, d * 32, h, 5, f.shirt);
@@ -1232,46 +1300,55 @@ function konfetti(t) {
 
 function finale() {
   const zeit = liedFrame / 60;
-  const zeile = Math.floor(zeit / (12 * SCHLAG));
-  const tf = zeit - SINGEN_ENDE;                                  // Zeit seit Ende des Liedes
-  const glatt = k => k * k * (3 - 2 * k);
+  const zeile = Math.min(SINGZEILEN - 1, Math.floor(zeit / (12 * SCHLAG)));
+  const tf = zeit - SINGEN_ENDE;                                  // Zeit seit Ende des Gesangs
+  const glatt = k => k * k * (3 - 2 * k), kl = (k) => Math.max(0, Math.min(1, k));
   wohnzimmer();
 
-  const pos = FIGUREN.map((f, i) => ({ x: 50 + i * 88, pose: {} }));
-  if (tf >= 0) {
-    pos.forEach((q, i) => {
-      const d = i % 2 === 0 ? 1 : -1;                              // Partner ist der Nachbar
-      if (tf < FEIER_PAKETE) {                                      // Umarmung: Paare rücken zusammen
-        const m = tf < 4.2 ? glatt(Math.min(1, tf)) : 1 - glatt(Math.min(1, (tf - 4.2) / 0.8));
+  const basis = FIGUREN.map((f, i) => 50 + i * 88);
+  const pos = FIGUREN.map((f, i) => ({ x: basis[i], pose: {} }));
+  pos.forEach((q, i) => {
+    if (tf < 0) { if (i === 7) q.pose = { gitarre: true }; return; }           // Riki spielt von Anfang an
+    if (tf < F_UMARM) {                                                        // Bescherung: Freude
+      const froh = tf > 2.5 + i * 0.25;
+      q.pose = { arme: froh ? "hoch" : null, hop: froh ? Math.abs(Math.sin(tf * 5 + i)) * 5 : 0 };
+    } else if (tf < F_TANZ) {                                                  // Umarmen (außer Riki)
+      if (i < 6) {
+        const d = i % 2 === 0 ? 1 : -1, u = tf - F_UMARM;
+        const m = u < 4.2 ? glatt(kl(u)) : 1 - glatt(kl((u - 4.2) / 0.8));
         q.x += d * m * 30;
         q.pose = { arme: m > 0.5 ? "umarmen" : null, d: d, tilt: d * m * 0.12 };
-      } else if (tf < FEIER_TANZ) {                                 // Geschenke: Freude beim Auspacken
-        q.pose = { arme: tf > 8 + i * 0.25 ? "hoch" : null, hop: tf > 8 + i * 0.25 ? Math.abs(Math.sin(tf * 5 + i)) * 5 : 0 };
-      } else {                                                      // Tanzen
-        q.x += Math.sin(tf * 2.2 + i * 0.8) * 14;
-        q.pose = { arme: "tanz", hop: Math.abs(Math.sin(tf * 4.4 + i)) * 11, tilt: Math.sin(tf * 2.2 + i) * 0.1 };
-      }
-    });
-  }
-  // die Frau mit den langen braunen Haaren spielt ab der 3. Zeile Gitarre
-  if (tf < 0 && zeile >= 2) pos[FIGUREN.length - 1].pose = { gitarre: true };
-  FIGUREN.forEach((f, i) => saenger(f, pos[i].x, i, pos[i].pose));
+      } else if (i === 6) q.pose = { arme: "hoch", hop: Math.abs(Math.sin(tf * 5)) * 4 };   // Carla freut sich
+    } else {                                                                   // Tanzen
+      q.x += Math.sin(tf * 2.2 + i * 0.8) * 14;
+      q.pose = { arme: "tanz", hop: Math.abs(Math.sin(tf * 4.4 + i)) * 11, tilt: Math.sin(tf * 2.2 + i) * 0.1 };
+    }
+    if (i === 7) q.pose = Object.assign({}, q.pose, { gitarre: true, arme: q.pose.arme || "x" });
+    if (i < 2 && tf >= F_VORNE) {                                              // Niklas und Milan nach vorne
+      const k = glatt(kl((tf - F_VORNE) / 1.6)), ziel = i === 0 ? 360 : 438;
+      q.x = q.x + (ziel - q.x) * k;
+      const an = kl((tf - F_KLATSCH + 0.7) / 0.7);
+      q.pose = { sk: 1 + 0.75 * k, dy: 28 * k, hop: (q.pose.hop || 0) * (1 - k), arme: k > 0.98 ? "klatsch" : "tanz",
+                 d: i === 0 ? 1 : -1, hy: i === 0 ? -62 : -84, ap: an, tilt: (q.pose.tilt || 0) * (1 - k) };
+    }
+  });
+  [2, 3, 4, 5, 6, 7, 0, 1].forEach(i => saenger(FIGUREN[i], pos[i].x, i, pos[i].pose));
 
-  // Geschenke fallen herab und werden aufgemacht
-  if (tf >= FEIER_PAKETE) {
+  // Geschenke fallen herab (gleich nach dem Gesang) und werden aufgemacht
+  if (tf >= 0) {
     const farben = ["#d62839", "#2a7de1", "#2a9d8f", "#9b5de5", "#f77f00", "#ff70a6", "#1d4ed8", "#e63946"];
     FIGUREN.forEach((f, i) => {
-      const fall = Math.min(1, (tf - FEIER_PAKETE - i * 0.12) / 0.5);
+      const fall = Math.min(1, (tf - i * 0.12) / 0.5);
       if (fall <= 0) return;
       const y = BODEN + 22 - (1 - fall) * 160 - Math.abs(Math.sin(fall * 6)) * (1 - fall) * 20;
-      geschenk(pos[i].x + 28 * f.groesse + 6, y, farben[i], Math.max(0, tf - 8 - i * 0.25));
+      geschenk(basis[i] + 28 * f.groesse + 6, y, farben[i], Math.max(0, tf - 2.5 - i * 0.25));
     });
   }
 
-  // Herzen steigen zwischen den Umarmenden auf
-  if (tf >= 0.6 && tf < FEIER_PAKETE) {
+  // Herzen zwischen den Umarmenden
+  if (tf >= F_UMARM + 0.6 && tf < F_TANZ) {
     ctx.font = "bold 26px serif"; ctx.textAlign = "center";
-    [0, 2, 4, 6].forEach((i, n) => {
+    [0, 2, 4].forEach((i, n) => {
       for (let k = 0; k < 2; k++) {
         const p = (tf * 0.6 + n * 0.23 + k * 0.5) % 1;
         ctx.fillStyle = "rgba(214,40,57," + (1 - p) + ")";
@@ -1279,10 +1356,23 @@ function finale() {
       }
     });
   }
-  if (tf >= FEIER_TANZ - 1) konfetti(tf);
+  if (tf >= F_TANZ - 1 && tf < F_KREIS + 2) konfetti(tf);
 
-  // Noten fliegen aus den Mündern (singen und tanzen)
-  if (zeile < LIED.length || tf >= FEIER_TANZ) {
+  // Abklatschen: Funken in der Mitte
+  if (tf >= F_KLATSCH) {
+    const u = tf - F_KLATSCH;
+    ctx.save(); ctx.translate(405, BODEN + 28 - 100);
+    ctx.globalAlpha = Math.max(0, 1 - u / 1.2);
+    for (let k = 0; k < 12; k++) {
+      const w = k * 0.5236, a = 10 + u * 40, b = 22 + u * 60;
+      ctx.strokeStyle = k % 2 ? "#ffd23f" : "#ff4d5e"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(Math.cos(w) * a, Math.sin(w) * a); ctx.lineTo(Math.cos(w) * b, Math.sin(w) * b); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Noten beim Singen und Tanzen
+  if (tf < 0 || (tf >= F_TANZ && tf < F_KREIS)) {
     ctx.font = "bold 24px serif"; ctx.textAlign = "center";
     FIGUREN.forEach((f, i) => {
       for (let n = 0; n < 2; n++) {
@@ -1294,10 +1384,36 @@ function finale() {
   }
 
   text("Gewonnen! Frohe Weihnachten!", 400, 90, 30);
-  if (zeile < LIED.length) text(LIED[zeile], 400, 140, 26);
-  else if (tf < FEIER_PAKETE) text("Alle umarmen sich!", 400, 140, 26);
-  else if (tf < FEIER_TANZ) text("Bescherung! Alle packen Geschenke aus!", 400, 140, 26);
-  else { text("Und jetzt wird getanzt!", 400, 140, 26); text("Leertaste = nochmal", 400, 172, 20); }
+  if (tf < 0) text(LIED[zeile], 400, 140, 26);
+  else if (tf < F_UMARM) text("Bescherung! Alle packen Geschenke aus!", 400, 140, 26);
+  else if (tf < F_TANZ) text("Alle umarmen sich!", 400, 140, 26);
+  else if (tf < F_VORNE) text("Und jetzt wird getanzt!", 400, 140, 26);
+  else if (tf < F_KREIS) text("Niklas und Milan: Abklatschen!", 400, 140, 26);
+
+  // Das Licht geht als sich zuziehender Kreis aus, dann: THE END
+  if (tf >= F_KREIS) {
+    hudAus = true;
+    const k = kl((tf - F_KREIS) / (F_SCHWARZ - F_KREIS)), r = 620 * (1 - k) * (1 - k);
+    ctx.save(); ctx.fillStyle = "#000"; ctx.beginPath(); ctx.rect(0, 0, 800, 400);
+    if (r > 1) { ctx.moveTo(405 + r, BODEN + 28 - 100); ctx.arc(405, BODEN + 28 - 100, r, 0, 6.2832, true); }
+    ctx.fill("evenodd"); ctx.restore();
+    if (!ausgeblendet && audio) {                                 // Musik leise ausblenden
+      ausgeblendet = true;
+      lautstaerke.forEach(g => { try { g.gain.setValueAtTime(g.gain.value, audio.currentTime); g.gain.linearRampToValueAtTime(0, audio.currentTime + 3); } catch (e) {} });
+    }
+  }
+  if (tf >= F_SCHWARZ) {
+    const p = kl((tf - F_SCHWARZ) / 0.8), pop = 0.6 + 0.4 * (1 - (1 - p) * (1 - p));
+    ctx.save(); ctx.globalAlpha = p; ctx.translate(400, 190); ctx.scale(pop, pop);
+    ctx.font = schrift(64); ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    pixelText("THE END", 0, 0, "#ff4d5e");
+    ctx.restore();
+    ctx.globalAlpha = p;
+    ctx.font = schrift(15, 700); ctx.textAlign = "center";
+    pixelText("Frohe Weihnachten!", 400, 245, "#3ddc6a");
+    ctx.globalAlpha = 1;
+    if (tf >= F_NOCHMAL) { ctx.font = schrift(13, 700); pixelText("Leertaste = nochmal", 400, 330, "#ffffff"); }
+  }
 }
 
 function hinweis() {
@@ -1330,13 +1446,13 @@ function sprungAnzeige() {                       // drei Punkte = übrige Sprün
 function anzeige() {
   ctx.fillStyle = "#1d2b3a";
   ctx.textBaseline = "alphabetic";
-  ctx.font = "bold 24px sans-serif";
+  ctx.font = schrift(19);
   ctx.textAlign = "left";
-  ctx.fillText("Weihnachtsreise", 16, 34);
+  pixelText("Weihnachtsreise", 16, 36, ROSA);
   ctx.textAlign = "right";
-  ctx.fillText("Score: " + meter() + " m", 784, 34);
-  ctx.font = "bold 18px sans-serif";
-  ctx.fillText("Rekord: " + rekord + " m", 784, 58);
+  pixelText("Score: " + meter() + " m", 784, 36, GRUEN);
+  ctx.font = schrift(12, 700);
+  pixelText("Rekord: " + rekord + " m", 784, 62, "#ffffff");
 }
 
 function zeichnen() {
@@ -1350,10 +1466,11 @@ function zeichnen() {
     return;
   }
 
+  hudAus = false;
   if (zustand === "gewonnen") {
     if (einzugFrame < EINZUG) { einzug(); schneefall(); }
     else finale();
-    anzeige();
+    if (!hudAus) anzeige();
     return;
   }
 
@@ -1380,12 +1497,11 @@ function zeichnen() {
     mitSturz(schlittenFahrt);
   } else {
     mitlaeufer.forEach((m, i) => { if (m) { figur(rolle(i), m.x, hoeheBei(m.x), false, sk(i)); namensschild(i, m.x, hoeheBei(m.x), sk(i)); } });
-    mitSturz(() => { figur(rolle(0), START_X + rutsch, hoehe, false, sk(0)); namensschild(0, START_X + rutsch, hoehe, sk(0)); });
+    mitSturz(() => { figur(rolle(0), START_X + rutsch, hoehe, false, sk(0)); if (zustand === "laeuft") namensschild(0, START_X + rutsch, hoehe, sk(0)); });
   }
   schneefall();
 
   anzeige();
-  sprungAnzeige();
   hinweis();
 
   if (zustand === "ende") {
@@ -1413,7 +1529,10 @@ function schleife(jetzt) {
       } else {
         liedFrame++;
         const tf = liedFrame / 60 - SINGEN_ENDE;                       // Feier: schnelle Musik im Loop
-        if (tf >= 0 && tf >= feierLoops * 17.8) { feierLoops++; musikStarten(true); }
+        if (tf >= F_TANZ && tf >= F_TANZ + feierLoops * 17.8 && tf < F_KREIS + 1) {   // Tanzmusik (schnell)
+          if (feierLoops === 0) musikStoppen();
+          feierLoops++; musikStarten(true);
+        }
       }
     }
     rest -= 1000 / 60;
